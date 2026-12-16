@@ -1,4 +1,4 @@
-/** Shared protocol contracts, constant-time auth, and structured JSON logging for JARVIS Edge Hub. */
+/** Shared protocol contracts, constant-time auth, and structured JSON logging for ULTRON Edge Hub. */
 
 export interface DeviceInfo {
   device_id: string;

@@ -125,7 +125,7 @@ export async function transcribeEdgeAudio(
       form.append("language", "en");
       form.append(
         "prompt",
-        "JARVIS voice commands: open YouTube, play first video, scroll down, switch tab, close YouTube, desktop 2."
+        "ULTRON voice commands: open YouTube, play first video, scroll down, switch tab, close YouTube, desktop 2."
       );
 
       const resp = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {

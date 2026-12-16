@@ -1,6 +1,7 @@
 /** Runtime Wrangler Secrets (set via `npx wrangler secret put <NAME>` or `.dev.vars`; never committed to config). */
 
 interface Env {
+  ULTRON_AUTH_TOKEN?: string;
   JARVIS_AUTH_TOKEN?: string;
   GROQ_API_KEY?: string;
   GEMINI_API_KEY?: string;

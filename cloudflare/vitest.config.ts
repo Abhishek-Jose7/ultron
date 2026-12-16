@@ -8,7 +8,7 @@ export default defineConfig({
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
         bindings: {
-          JARVIS_AUTH_TOKEN: "test-edge-secret",
+          ULTRON_AUTH_TOKEN: "test-edge-secret",
           GROQ_API_KEY: "",
           GEMINI_API_KEY: "",
           OPENROUTER_API_KEY: "",

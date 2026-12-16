@@ -708,98 +708,6 @@ wheels = [
 ]
 
 [[package]]
-name = "jarvis"
-version = "3.0.0"
-source = { editable = "." }
-dependencies = [
-    { name = "comtypes", marker = "sys_platform == 'win32'" },
-    { name = "ddgs" },
-    { name = "edge-tts" },
-    { name = "fastapi" },
-    { name = "fastembed" },
-    { name = "groq" },
-    { name = "httpx" },
-    { name = "mcp" },
-    { name = "miniaudio" },
-    { name = "numpy" },
-    { name = "onnxruntime" },
-    { name = "openwakeword" },
-    { name = "pillow" },
-    { name = "piper-tts" },
-    { name = "playwright" },
-    { name = "psutil" },
-    { name = "pyautogui" },
-    { name = "pycaw", marker = "sys_platform == 'win32'" },
-    { name = "pydantic" },
-    { name = "pydantic-settings" },
-    { name = "pyperclip" },
-    { name = "python-dateutil" },
-    { name = "python-dotenv" },
-    { name = "python-multipart" },
-    { name = "python-telegram-bot" },
-    { name = "pyttsx3" },
-    { name = "pywebview" },
-    { name = "pywin32", marker = "sys_platform == 'win32'" },
-    { name = "sounddevice" },
-    { name = "sqlite-vec" },
-    { name = "uiautomation" },
-    { name = "uvicorn", extra = ["standard"] },
-    { name = "vosk" },
-    { name = "websockets" },
-    { name = "wikipedia" },
-]
-
-[package.optional-dependencies]
-dev = [
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "ruff" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "comtypes", marker = "sys_platform == 'win32'", specifier = ">=1.4.0" },
-    { name = "ddgs", specifier = ">=6.0.0" },
-    { name = "edge-tts", specifier = ">=7.4.2" },
-    { name = "fastapi", specifier = ">=0.115.0" },
-    { name = "fastembed", specifier = ">=0.5.0" },
-    { name = "groq", specifier = ">=0.13.0" },
-    { name = "httpx", specifier = ">=0.27.0" },
-    { name = "mcp", specifier = ">=1.2.0" },
-    { name = "miniaudio", specifier = ">=1.73" },
-    { name = "numpy", specifier = ">=1.26.4,<2.3" },
-    { name = "onnxruntime", specifier = ">=1.19.0" },
-    { name = "openwakeword", specifier = ">=0.6.0" },
-    { name = "pillow", specifier = ">=10.4.0" },
-    { name = "piper-tts", specifier = ">=1.2.0" },
-    { name = "playwright", specifier = ">=1.65.2" },
-    { name = "psutil", specifier = ">=6.0.0" },
-    { name = "pyautogui", specifier = ">=0.9.54" },
-    { name = "pycaw", marker = "sys_platform == 'win32'", specifier = ">=20240210" },
-    { name = "pydantic", specifier = ">=2.9.0" },
-    { name = "pydantic-settings", specifier = ">=2.6.0" },
-    { name = "pyperclip", specifier = ">=1.9.0" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3.0" },
-    { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.24.0" },
-    { name = "python-dateutil", specifier = ">=2.9.0" },
-    { name = "python-dotenv", specifier = ">=1.0.1" },
-    { name = "python-multipart", specifier = ">=0.0.12" },
-    { name = "python-telegram-bot", specifier = ">=21.7" },
-    { name = "pyttsx3", specifier = ">=2.90" },
-    { name = "pywebview", specifier = ">=5.3" },
-    { name = "pywin32", marker = "sys_platform == 'win32'", specifier = ">=308" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.7.0" },
-    { name = "sounddevice", specifier = ">=0.5.0" },
-    { name = "sqlite-vec", specifier = ">=0.1.6" },
-    { name = "uiautomation", specifier = ">=2.0.29" },
-    { name = "uvicorn", extras = ["standard"], specifier = ">=0.32.0" },
-    { name = "vosk", specifier = ">=0.3.45" },
-    { name = "websockets", specifier = ">=13.0" },
-    { name = "wikipedia", specifier = ">=1.4.0" },
-]
-provides-extras = ["dev"]
-
-[[package]]
 name = "joblib"
 version = "1.6.0"
 source = { registry = "https://pypi.org/simple" }
@@ -4676,6 +4584,98 @@ sdist = { url = "https://files.pythonhosted.org/packages/bc/23/8238b5cb73e54c361
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b0/27/b9c4b33b4129805fa2c437fa13da06c71e74213ae46da098d194d89834fe/uiautomation-2.0.29-py3-none-any.whl", hash = "sha256:5dd51c9e77e70470142a13d903be67f256c445e7cf20b47ada0ece2bdaff9f32", size = 198985, upload-time = "2025-08-05T05:14:39.552Z" },
 ]
+
+[[package]]
+name = "ultron"
+version = "3.0.0"
+source = { editable = "." }
+dependencies = [
+    { name = "comtypes", marker = "sys_platform == 'win32'" },
+    { name = "ddgs" },
+    { name = "edge-tts" },
+    { name = "fastapi" },
+    { name = "fastembed" },
+    { name = "groq" },
+    { name = "httpx" },
+    { name = "mcp" },
+    { name = "miniaudio" },
+    { name = "numpy" },
+    { name = "onnxruntime" },
+    { name = "openwakeword" },
+    { name = "pillow" },
+    { name = "piper-tts" },
+    { name = "playwright" },
+    { name = "psutil" },
+    { name = "pyautogui" },
+    { name = "pycaw", marker = "sys_platform == 'win32'" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "pyperclip" },
+    { name = "python-dateutil" },
+    { name = "python-dotenv" },
+    { name = "python-multipart" },
+    { name = "python-telegram-bot" },
+    { name = "pyttsx3" },
+    { name = "pywebview" },
+    { name = "pywin32", marker = "sys_platform == 'win32'" },
+    { name = "sounddevice" },
+    { name = "sqlite-vec" },
+    { name = "uiautomation" },
+    { name = "uvicorn", extra = ["standard"] },
+    { name = "vosk" },
+    { name = "websockets" },
+    { name = "wikipedia" },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "comtypes", marker = "sys_platform == 'win32'", specifier = ">=1.4.0" },
+    { name = "ddgs", specifier = ">=6.0.0" },
+    { name = "edge-tts", specifier = ">=7.4.2" },
+    { name = "fastapi", specifier = ">=0.115.0" },
+    { name = "fastembed", specifier = ">=0.5.0" },
+    { name = "groq", specifier = ">=0.13.0" },
+    { name = "httpx", specifier = ">=0.27.0" },
+    { name = "mcp", specifier = ">=1.2.0" },
+    { name = "miniaudio", specifier = ">=1.73" },
+    { name = "numpy", specifier = ">=1.26.4,<2.3" },
+    { name = "onnxruntime", specifier = ">=1.19.0" },
+    { name = "openwakeword", specifier = ">=0.6.0" },
+    { name = "pillow", specifier = ">=10.4.0" },
+    { name = "piper-tts", specifier = ">=1.2.0" },
+    { name = "playwright", specifier = ">=1.65.2" },
+    { name = "psutil", specifier = ">=6.0.0" },
+    { name = "pyautogui", specifier = ">=0.9.54" },
+    { name = "pycaw", marker = "sys_platform == 'win32'", specifier = ">=20240210" },
+    { name = "pydantic", specifier = ">=2.9.0" },
+    { name = "pydantic-settings", specifier = ">=2.6.0" },
+    { name = "pyperclip", specifier = ">=1.9.0" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3.0" },
+    { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.24.0" },
+    { name = "python-dateutil", specifier = ">=2.9.0" },
+    { name = "python-dotenv", specifier = ">=1.0.1" },
+    { name = "python-multipart", specifier = ">=0.0.12" },
+    { name = "python-telegram-bot", specifier = ">=21.7" },
+    { name = "pyttsx3", specifier = ">=2.90" },
+    { name = "pywebview", specifier = ">=5.3" },
+    { name = "pywin32", marker = "sys_platform == 'win32'", specifier = ">=308" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.7.0" },
+    { name = "sounddevice", specifier = ">=0.5.0" },
+    { name = "sqlite-vec", specifier = ">=0.1.6" },
+    { name = "uiautomation", specifier = ">=2.0.29" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.32.0" },
+    { name = "vosk", specifier = ">=0.3.45" },
+    { name = "websockets", specifier = ">=13.0" },
+    { name = "wikipedia", specifier = ">=1.4.0" },
+]
+provides-extras = ["dev"]
 
 [[package]]
 name = "urllib3"

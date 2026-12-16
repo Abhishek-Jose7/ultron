@@ -8,7 +8,7 @@ import { verifySecretToken } from "../src/types";
 
 const AUTH = { Authorization: "Bearer test-edge-secret" };
 
-describe("JARVIS Edge Hub (Cloudflare Workers + SQLite DO + D1)", () => {
+describe("ULTRON Edge Hub (Cloudflare Workers + SQLite DO + D1)", () => {
   it("enforces constant-time bearer auth and serves public health + static PWA", async () => {
     expect(await verifySecretToken("abc", "abc")).toBe(true);
     expect(await verifySecretToken("abc", "abd")).toBe(false);
@@ -30,19 +30,19 @@ describe("JARVIS Edge Hub (Cloudflare Workers + SQLite DO + D1)", () => {
 
     const pwa = await SELF.fetch("http://example.com/");
     expect(pwa.status).toBe(200);
-    expect(await pwa.text()).toContain("J.A.R.V.I.S.");
+    expect(await pwa.text()).toContain("U.L.T.R.O.N.");
   });
 
   it("handles <5ms greetings, intent tool pruning, and Whisper phantom silence guard", async () => {
     const hiResp = await SELF.fetch("http://example.com/api/chat", {
       method: "POST",
       headers: { ...AUTH, "Content-Type": "application/json" },
-      body: JSON.stringify({ message: "Hello Jarvis", device_id: "test-pc", session_id: "s1" }),
+      body: JSON.stringify({ message: "Hello Ultron", device_id: "test-pc", session_id: "s1" }),
     });
     expect(hiResp.status).toBe(200);
     const hiJson = (await hiResp.json()) as { engine: string; text: string };
     expect(hiJson.engine).toBe("fast-path");
-    expect(hiJson.text.toLowerCase()).toContain("help");
+    expect(hiJson.text.toLowerCase()).toContain("directive");
 
     const ytTools = selectToolSchemas("play the first video on youtube");
     expect(ytTools.length).toBeLessThanOrEqual(5);
@@ -64,8 +64,8 @@ describe("JARVIS Edge Hub (Cloudflare Workers + SQLite DO + D1)", () => {
     const deskBeliefs = await mem.listSemanticBeliefs("desktop");
     expect(deskBeliefs).toHaveLength(1);
     expect(deskBeliefs[0].value).toBe("4GB");
-    await mem.linkEntities("user", "builds", "jarvis");
-    await mem.linkEntities("jarvis", "runs_on", "cloudflare");
+    await mem.linkEntities("user", "builds", "ultron");
+    await mem.linkEntities("ultron", "runs_on", "cloudflare");
 
     const lowId = await mem.recordEpisode("Brief audio ping", 2.0);
     const highId = await mem.recordEpisode("Cloudflare edge vector brain setup", 9.0);
@@ -76,7 +76,7 @@ describe("JARVIS Edge Hub (Cloudflare Workers + SQLite DO + D1)", () => {
     expect(recalled.beliefs.some((b) => b.subject === "desktop" && b.value === "4GB")).toBe(true);
     expect(recalled.graph.some((g) => g.dst_entity === "cloudflare")).toBe(true);
 
-    await mem.storeInteraction("Remember I prefer British voices on Jarvis.", "Noted preferences.");
+    await mem.storeInteraction("Remember I prefer British voices on Ultron.", "Noted preferences.");
     const consResp = await SELF.fetch("http://example.com/api/cognition/consolidate", {
       method: "POST",
       headers: AUTH,
@@ -154,7 +154,7 @@ describe("JARVIS Edge Hub (Cloudflare Workers + SQLite DO + D1)", () => {
     });
     expect(remAdd.status).toBe(200);
 
-    const stub = env.JARVIS_HUB.getByName("primary");
+    const stub = env.ULTRON_HUB.getByName("primary");
     const ranAlarm = await runDurableObjectAlarm(stub);
     expect(ranAlarm).toBe(true);
     await new Promise((r) => setTimeout(r, 30));

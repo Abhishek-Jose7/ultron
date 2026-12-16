@@ -10,20 +10,20 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from jarvis.config import Settings
-from jarvis.hub.app import create_app
-from jarvis.hub.brain import HybridBrain, _pop_clauses
-from jarvis.hub.cognition import CognitiveBrain
-from jarvis.hub.memory import MemoryStore
-from jarvis.hub.registry import DeviceRegistry
-from jarvis.hub.stt import pcm16_to_wav_bytes
-from jarvis.hub.tools import build_tool_registry
+from ultron.config import Settings
+from ultron.hub.app import create_app
+from ultron.hub.brain import HybridBrain, _pop_clauses
+from ultron.hub.cognition import CognitiveBrain
+from ultron.hub.memory import MemoryStore
+from ultron.hub.registry import DeviceRegistry
+from ultron.hub.stt import pcm16_to_wav_bytes
+from ultron.hub.tools import build_tool_registry
 
 
 def _cog_settings(tmp_path: Path, **overrides) -> Settings:
     defaults = dict(
         base_dir=tmp_path,
-        jarvis_auth_token="cog-secret",
+        ultron_auth_token="cog-secret",
         offline_mode=True,
         enable_onnx_embedder=False,  # deterministic offline hash vectors in unit tests
         coding_workspace=str(tmp_path),
@@ -56,10 +56,10 @@ def test_cognitive_decay_belief_overwrite_and_graph_hops(tmp_path: Path):
     assert beliefs[0]["value"] == "4GB"
 
     # 2-hop associative graph
-    cog.link_entities("user", "builds", "jarvis")
-    cog.link_entities("jarvis", "uses", "cloudflare")
+    cog.link_entities("user", "builds", "ultron")
+    cog.link_entities("ultron", "uses", "cloudflare")
 
-    recalled = cog.recall("streaming voice python audio jarvis", top_k=2)
+    recalled = cog.recall("streaming voice python audio ultron", top_k=2)
     assert recalled["episodes"][0]["id"] == high_id
     # Access count incremented via spacing-effect reinforcement
     ep_after = [e for e in mem.list_episodic_memories() if e["id"] == high_id][0]

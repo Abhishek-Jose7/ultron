@@ -8,11 +8,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from jarvis.config import Settings
-from jarvis.hub.brain import HybridBrain
-from jarvis.hub.memory import MemoryStore
-from jarvis.hub.registry import DeviceRegistry
-from jarvis.hub.tools import build_tool_registry
+from ultron.config import Settings
+from ultron.hub.brain import HybridBrain
+from ultron.hub.memory import MemoryStore
+from ultron.hub.registry import DeviceRegistry
+from ultron.hub.tools import build_tool_registry
 
 
 class FakeNodeWS:
@@ -33,7 +33,7 @@ class FakeNodeWS:
 async def _make_brain(tmp_path: Path, *, groq_key: str = "", offline: bool = False):
     settings = Settings(
         base_dir=tmp_path,
-        jarvis_auth_token="test-token",
+        ultron_auth_token="test-token",
         groq_api_key=groq_key,
         offline_mode=offline,
         enable_onnx_embedder=False,
@@ -71,13 +71,13 @@ async def test_fast_path_word_boundaries_and_precedence(tmp_path: Path):
     assert ws.calls[-1][0] == "cancel_shutdown"
 
     # Substring traps ("this", "timer", "update") must NOT trigger hello/time/date fast-paths
-    with patch("jarvis.hub.brain.httpx.AsyncClient") as mock_client:
+    with patch("ultron.hub.brain.httpx.AsyncClient") as mock_client:
         mock_client.return_value.__aenter__.side_effect = ConnectionError("offline")
         r_trap = await brain.process_message("this timer needs an update", source_device_id="win-desk")
     assert r_trap.engine == "offline-degraded"
 
     # Exact time/date DO trigger fast-path
-    r_time = await brain.process_message("Jarvis, what's the time?", source_device_id="win-desk")
+    r_time = await brain.process_message("Ultron, what's the time?", source_device_id="win-desk")
     assert r_time.engine == "fast-path"
     assert "It is " in r_time.text
 
@@ -144,7 +144,7 @@ async def test_groq_tool_call_and_ollama_fallback(tmp_path: Path):
 
     with (
         patch("groq.AsyncGroq", return_value=failing_groq),
-        patch("jarvis.hub.brain.httpx.AsyncClient") as mock_http_cls,
+        patch("ultron.hub.brain.httpx.AsyncClient") as mock_http_cls,
     ):
         mock_http_cls.return_value.__aenter__.return_value = fake_http
         fb_resp = await brain.process_message("Explain gravity briefly", session_id="g1")
@@ -239,9 +239,9 @@ async def test_browser_use_and_desktop_use_tool_dispatch(tmp_path: Path):
     assert ws.calls[-1][1]["params"]["keys"] == "ctrl+v"
 
     # Instant fast-paths: greeting, close YouTube tab, switch tab, scroll, Virtual Desktop navigation
-    hi_res = await brain.process_message("Hello Jarvis", source_device_id="win-desk", session_id="fp3")
+    hi_res = await brain.process_message("Hello Ultron", source_device_id="win-desk", session_id="fp3")
     assert hi_res.engine == "fast-path"
-    assert "help" in hi_res.text.lower()
+    assert "directive" in hi_res.text.lower()
 
     close_yt = await brain.process_message("close youtube", source_device_id="win-desk", session_id="fp3")
     assert close_yt.engine == "fast-path"
@@ -308,7 +308,7 @@ async def test_intent_schema_pruning_rate_limit_rotation_and_cloud_failover(tmp_
 
     with (
         patch("groq.AsyncGroq", return_value=all_rl),
-        patch("jarvis.hub.brain.httpx.AsyncClient") as mock_http_cls,
+        patch("ultron.hub.brain.httpx.AsyncClient") as mock_http_cls,
     ):
         mock_http_cls.return_value.__aenter__.return_value = fake_http
         res2 = await brain.process_message("Tell me a joke", session_id="rl2")

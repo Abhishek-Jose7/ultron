@@ -1,7 +1,7 @@
 [project]
-name = "jarvis"
+name = "ultron"
 version = "3.0.0"
-description = "Multi-device hybrid AI personal assistant with Groq cloud, offline fallback, Web PWA, Telegram/WhatsApp, coding tools, and MCP/Hermes interop."
+description = "Multi-device hybrid AI assistant (ULTRON) with Cloudflare Edge Hub, Groq cloud, offline fallback, Web PWA, Telegram/WhatsApp, coding tools, and MCP/Hermes interop."
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 dependencies = [
@@ -50,19 +50,19 @@ dev = [
 ]
 
 [project.scripts]
-jarvis = "jarvis.cli:main_all"
-jarvis-hub = "jarvis.cli:main_hub"
-jarvis-node = "jarvis.cli:main_node"
-jarvis-cli = "jarvis.cli:main_chat"
-jarvis-mcp = "jarvis.mcp.server:main"
-jarvis-widget = "jarvis.cli:main_widget"
+ultron = "ultron.cli:main_all"
+ultron-hub = "ultron.cli:main_hub"
+ultron-node = "ultron.cli:main_node"
+ultron-cli = "ultron.cli:main_chat"
+ultron-mcp = "ultron.mcp.server:main"
+ultron-widget = "ultron.cli:main_widget"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["jarvis"]
+packages = ["ultron"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

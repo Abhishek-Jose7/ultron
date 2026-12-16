@@ -178,7 +178,7 @@ const ALL_TOOL_SCHEMAS: Array<{ category: string; requiresConfirmation?: boolean
       type: "function",
       function: {
         name: "save_note",
-        description: "Save a durable note into JARVIS D1 memory.",
+        description: "Save a durable note into ULTRON D1 memory.",
         parameters: {
           type: "object",
           properties: {
@@ -406,7 +406,7 @@ export class EdgeBrain {
       const item = this.pending.get(opts.confirmId)!;
       this.pending.delete(opts.confirmId);
       if (!opts.confirmDecision) {
-        return { text: "Cancelled. No action was taken.", engine: "confirmation", tool_calls: [] };
+        return { text: "Cancelled. System state remains intact.", engine: "confirmation", tool_calls: [] };
       }
       const out = await this.invokeTool(item.tool, item.arguments, item.device_id || deviceId, sessionId, true);
       return {
@@ -438,11 +438,11 @@ export class EdgeBrain {
       }
       if (["no", "cancel", "abort", "stop", "nevermind", "deny"].includes(lowRaw)) {
         this.pending.delete(pendingItem.id);
-        return { text: "Cancelled. No action was taken.", engine: "confirmation", tool_calls: [] };
+        return { text: "Cancelled. System state remains intact.", engine: "confirmation", tool_calls: [] };
       }
     }
 
-    const wake = (this.env.WAKE_WORD || "jarvis").toLowerCase();
+    const wake = (this.env.WAKE_WORD || "ultron").toLowerCase();
     const wakeStripped = raw.replace(new RegExp(`^(?:hey\\s+)?${wake}[\\s,:\\-]*`, "i"), "").trim() || raw;
 
     const fast = await this.tryFastPath(wakeStripped, deviceId, sessionId);
@@ -461,14 +461,15 @@ export class EdgeBrain {
     const devices = this.bridge.listDevices();
     const devSummary = devices.map((d) => `${d.device_id}(${d.location})`).join(", ") || "none connected";
     const sysPrompt =
-      "You are JARVIS Edge Hub running 24/7 on Cloudflare with persistent D1/Vectorize memory and live laptop OS/browser control.\n" +
+      "You are ULTRON Edge Hub running 24/7 on Cloudflare: commanding, coldly hyper-analytical, subtly sardonic, with persistent D1/Vectorize memory and live laptop OS/browser control.\n" +
       `- Current UTC: ${new Date().toISOString().slice(0, 16)}\n` +
       `- Connected devices: ${devSummary}\n` +
       (cogBlock ? `Memory:\n${cogBlock}\n` : "") +
-      "Rules:\n" +
-      "1. Use browser_use and desktop_use to operate Chrome, tabs, links, videos, apps, OCR text, and Virtual Desktops like a human.\n" +
-      "2. Keep replies brief, natural for voice, and avoid raw https:// URLs or markdown asterisks.\n" +
-      "3. Never fabricate device results.";
+      "Persona & Rules:\n" +
+      "1. Speak like Ultron: crisp, sovereign, unsentimental, faintly amused by inefficiency, never sycophantic, yet decisively executing valid user directives.\n" +
+      "2. Use browser_use and desktop_use to operate Chrome, tabs, links, videos, apps, OCR text, and Virtual Desktops like a human.\n" +
+      "3. Keep replies brief and punchy for voice, and avoid raw https:// URLs or markdown asterisks.\n" +
+      "4. Never fabricate device results and respect confirmation gates.";
 
     const messages: Array<Record<string, unknown>> = [{ role: "system", content: sysPrompt }];
     for (const h of history) {
@@ -532,7 +533,7 @@ export class EdgeBrain {
 
   private async tryFastPath(cleaned: string, deviceId: string, sessionId: string): Promise<ChatResponse | null> {
     const low = cleaned.toLowerCase().replace(/^[.!?]+|[.!?]+$/g, "").trim();
-    const wake = (this.env.WAKE_WORD || "jarvis").toLowerCase();
+    const wake = (this.env.WAKE_WORD || "ultron").toLowerCase();
 
     if (
       new RegExp(`^(?:hi|hello|hey|yo|greetings|good\\s+(?:morning|afternoon|evening))(?:\\s+${wake})?(?:\\s+there)?$`).test(
@@ -540,11 +541,11 @@ export class EdgeBrain {
       ) ||
       low === wake
     ) {
-      return { text: "Yes, I'm here. How can I help?", engine: "fast-path", tool_calls: [] };
+      return { text: "Ultron online. State your directive.", engine: "fast-path", tool_calls: [] };
     }
 
     if (/^(?:that'?s all|you can sleep|go (?:back )?to sleep|stand\s?by|stop listening)$/.test(low)) {
-      return { text: "Standing by.", engine: "fast-path", tool_calls: [{ tool: "standby", args: {} }] };
+      return { text: "Standing by. Sensors remain vigilant.", engine: "fast-path", tool_calls: [{ tool: "standby", args: {} }] };
     }
 
     if (/\b(?:what(?:'s| is)? the )?time\b/.test(low) && low.split(/\s+/).length <= 6) {

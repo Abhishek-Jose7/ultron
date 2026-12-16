@@ -1,4 +1,4 @@
-/** Stateful JARVIS Hub Durable Object: WebSocket Hibernation, live Node RPC, and 24/7 Alarms. */
+/** Stateful ULTRON Hub Durable Object: WebSocket Hibernation, live Node RPC, and 24/7 Alarms. */
 
 import { DurableObject } from "cloudflare:workers";
 
@@ -15,7 +15,7 @@ interface PendingRpc {
 
 const CONSOLIDATION_INTERVAL_MS = 30 * 60_000;
 
-export class JarvisHubDO extends DurableObject<Env> {
+export class UltronHubDO extends DurableObject<Env> {
   private memory: EdgeMemoryStore;
   private brain: EdgeBrain;
   private pendingRpcs = new Map<string, PendingRpc>();
@@ -337,7 +337,7 @@ export class JarvisHubDO extends DurableObject<Env> {
   async callRpc(targetDevice: string, action: string, params: Record<string, unknown> = {}): Promise<unknown> {
     const found = this.resolveNodeSocket(targetDevice);
     if (!found) {
-      throw new Error("No online laptop/PC node is connected to Cloudflare Edge Hub right now. Run `jarvis-node` on your device.");
+      throw new Error("No online laptop/PC node is connected to Cloudflare Edge Hub right now. Run `ultron-node` on your device.");
     }
     const reqId = crypto.randomUUID().slice(0, 12);
     return new Promise((resolve, reject) => {
@@ -508,7 +508,7 @@ export class JarvisHubDO extends DurableObject<Env> {
     const [beliefs, episodes, graph] = await Promise.all([
       this.memory.listSemanticBeliefs("", 25),
       this.memory.listEpisodicMemories(25, false),
-      this.memory.getKgNeighbors(["user", "jarvis"], 2, 20),
+      this.memory.getKgNeighbors(["user", "ultron"], 2, 20),
     ]);
     return { beliefs, episodes, graph, ambient: {} };
   }

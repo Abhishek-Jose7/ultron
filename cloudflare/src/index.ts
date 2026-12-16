@@ -1,9 +1,9 @@
-/** Cloudflare Worker HTTP/WebSocket entry router for JARVIS Edge Hub (Zero-Card Option B). */
+/** Cloudflare Worker HTTP/WebSocket entry router for ULTRON Edge Hub (Zero-Card Option B). */
 
-import { JarvisHubDO } from "./hub_do";
+import { UltronHubDO } from "./hub_do";
 import { logJson, verifySecretToken } from "./types";
 
-export { JarvisHubDO };
+export { UltronHubDO };
 
 function extractToken(request: Request, url: URL): string {
   const auth = request.headers.get("Authorization") || "";
@@ -11,8 +11,8 @@ function extractToken(request: Request, url: URL): string {
   return (url.searchParams.get("token") || "").trim();
 }
 
-function getHubStub(env: Env): DurableObjectStub<JarvisHubDO> {
-  return env.JARVIS_HUB.getByName(env.HUB_ROOM || "primary");
+function getHubStub(env: Env): DurableObjectStub<UltronHubDO> {
+  return env.ULTRON_HUB.getByName(env.HUB_ROOM || "primary");
 }
 
 function unauthorized(): Response {
@@ -53,7 +53,7 @@ export default {
         const mode = url.searchParams.get("hub.mode") || "";
         const challenge = url.searchParams.get("hub.challenge") || "";
         const vtok = url.searchParams.get("hub.verify_token") || "";
-        const expected = (env.WHATSAPP_VERIFY_TOKEN || "jarvis-whatsapp-verify").trim();
+        const expected = (env.WHATSAPP_VERIFY_TOKEN || "ultron-whatsapp-verify").trim();
         if (mode === "subscribe" && (await verifySecretToken(vtok, expected))) {
           return new Response(challenge, { status: 200 });
         }
@@ -67,7 +67,7 @@ export default {
 
     // Protected WebSocket & API surface
     if (path === "/ws" || path.startsWith("/api/")) {
-      const expectedToken = (env.JARVIS_AUTH_TOKEN || "").trim();
+      const expectedToken = (env.ULTRON_AUTH_TOKEN || env.JARVIS_AUTH_TOKEN || "").trim();
       if (!expectedToken || !(await verifySecretToken(extractToken(request, url), expectedToken))) {
         return unauthorized();
       }
@@ -193,7 +193,7 @@ export default {
       return Response.json({ detail: "Not found" }, { status: 404 });
     }
 
-    // Serve exact Stark HUD / PWA frontend static files (`index.html`, `/static/*`, `/manifest.webmanifest`, `/sw.js`)
+    // Serve ULTRON HUD / PWA frontend static files (`index.html`, `/static/*`, `/manifest.webmanifest`, `/sw.js`)
     if (env.ASSETS) {
       if (path.startsWith("/static/")) {
         const rewritten = new URL(request.url);
@@ -203,6 +203,6 @@ export default {
       return env.ASSETS.fetch(request);
     }
 
-    return new Response("JARVIS Edge Hub", { status: 200 });
+    return new Response("ULTRON Edge Hub", { status: 200 });
   },
 } satisfies ExportedHandler<Env>;

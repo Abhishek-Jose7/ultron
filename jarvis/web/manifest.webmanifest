@@ -1,8 +1,0 @@
-{
-  "name": "JARVIS Multi-Device Hub",
-  "short_name": "JARVIS",
-  "start_url": "/",
-  "display": "standalone",
-  "background_color": "#111113",
-  "theme_color": "#111113"
-}

@@ -8,10 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from jarvis.config import Settings
-from jarvis.hub.stt import HybridSTT, pcm16_to_wav_bytes
-from jarvis.hub.tts import HybridTTS
-from jarvis.node.adapters import build_platform_adapter
+from ultron.config import Settings
+from ultron.hub.stt import HybridSTT, pcm16_to_wav_bytes
+from ultron.hub.tts import HybridTTS
+from ultron.node.adapters import build_platform_adapter
 
 
 @pytest.mark.asyncio
@@ -19,7 +19,7 @@ async def test_offline_vosk_stt_and_tts(tmp_path: Path):
     vosk_model_dir = Path(r"c:\jarvis\models\vosk-small-en-in")
     settings = Settings(
         base_dir=tmp_path,
-        jarvis_auth_token="tok",
+        ultron_auth_token="tok",
         offline_mode=True,
         vosk_model_path=str(vosk_model_dir),
     ).ensure_initialized()
@@ -59,7 +59,7 @@ def test_platform_adapter_sysinfo_and_volume(tmp_path: Path):
 def test_select_best_input_device_skips_virtual_droidcam():
     from unittest.mock import patch
 
-    from jarvis.node.voice_loop import select_best_input_device
+    from ultron.node.voice_loop import select_best_input_device
 
     fake_devs = [
         {"name": "Microsoft Sound Mapper - Input", "max_input_channels": 2, "hostapi": 0},
@@ -77,14 +77,14 @@ def test_select_best_input_device_skips_virtual_droidcam():
 
 
 def test_widget_bridge_imports_and_modes():
-    from jarvis.widget.hud import WidgetBridge
+    from ultron.widget.hud import WidgetBridge
 
     b = WidgetBridge("http://127.0.0.1:8765", "tok")
     assert b.set_mode("orb") == {"ok": False}
 
 
 def test_sanitize_for_speech_strips_urls_and_markdown():
-    from jarvis.hub.tts import sanitize_for_speech
+    from ultron.hub.tts import sanitize_for_speech
 
     raw = "Opened **YouTube** at https://www.youtube.com/results?search_query=anime for `test`."
     cleaned = sanitize_for_speech(raw)
@@ -97,7 +97,7 @@ def test_sanitize_for_speech_strips_urls_and_markdown():
 def test_windows_adapter_open_url_friendly_name(tmp_path):
     from unittest.mock import patch
 
-    from jarvis.node.adapters.windows import WindowsAdapter
+    from ultron.node.adapters.windows import WindowsAdapter
 
     adapter = WindowsAdapter(tmp_path)
     with patch("webbrowser.open_new_tab", return_value=True) as mocked_open:
@@ -116,7 +116,7 @@ def test_piper_offline_voice_synthesis_if_present(tmp_path):
 
     settings = Settings(
         base_dir=repo_root,
-        jarvis_auth_token="tok",
+        ultron_auth_token="tok",
         offline_mode=True,
         tts_engine="piper",
         piper_voice="en_GB-alan-medium",
@@ -130,7 +130,7 @@ def test_piper_offline_voice_synthesis_if_present(tmp_path):
 
 
 def test_win32_window_shape_safe_without_hwnd():
-    from jarvis.widget.hud import _apply_win32_window_shape
+    from ultron.widget.hud import _apply_win32_window_shape
 
     # Safe no-op when no pywebview window handle exists
     _apply_win32_window_shape("orb")
@@ -141,9 +141,9 @@ def test_browser_controller_real_chrome_headless_interaction(tmp_path):
     import http.server
     import threading
 
-    from jarvis.node.browser import BrowserController
+    from ultron.node.browser import BrowserController
 
-    html = """<!doctype html><html><head><title>Jarvis Test App</title></head>
+    html = """<!doctype html><html><head><title>Ultron Test App</title></head>
     <body>
       <h1>Welcome Home</h1>
       <input id="q" placeholder="Search items" type="text" />
@@ -172,7 +172,7 @@ def test_browser_controller_real_chrome_headless_interaction(tmp_path):
     ctrl = BrowserController(tmp_path / "chrome_prof", headless=True)
     try:
         res1 = ctrl.dispatch("open", {"url": f"http://127.0.0.1:{port}/"})
-        assert res1["title"] == "Jarvis Test App"
+        assert res1["title"] == "Ultron Test App"
         elems = res1["elements"]
         input_el = next(e for e in elems if "input" in e["kind"])
         btn_el = next(e for e in elems if e["label"] == "Go")
@@ -186,8 +186,8 @@ def test_browser_controller_real_chrome_headless_interaction(tmp_path):
         assert res4["title"] == "Second Tab"
         assert len(res4["tabs"]) == 2
 
-        res5 = ctrl.dispatch("switch_tab", {"query": "Jarvis Test App"})
-        assert res5["title"] == "Jarvis Test App"
+        res5 = ctrl.dispatch("switch_tab", {"query": "Ultron Test App"})
+        assert res5["title"] == "Ultron Test App"
 
         res6 = ctrl.dispatch("close_tab", {})
         assert len(res6["tabs"]) == 1
@@ -200,7 +200,7 @@ def test_browser_controller_real_chrome_headless_interaction(tmp_path):
 def test_desktop_controller_safety_and_mocked_actions():
     from unittest.mock import patch
 
-    from jarvis.node.desktop import DesktopController
+    from ultron.node.desktop import DesktopController
 
     dc = DesktopController()
     dc._elements = {1: {"id": 1, "type": "Button", "name": "Play", "x": 420, "y": 310}}
@@ -240,11 +240,11 @@ def test_desktop_controller_safety_and_mocked_actions():
 
 @pytest.mark.asyncio
 async def test_stt_silence_gate_and_whisper_phantom_filter(tmp_path: Path):
-    from jarvis.hub.stt import is_likely_whisper_phantom
+    from ultron.hub.stt import is_likely_whisper_phantom
 
     settings = Settings(
         base_dir=tmp_path,
-        jarvis_auth_token="tok",
+        ultron_auth_token="tok",
         groq_api_key="gsk_fake",
         offline_mode=False,
     ).ensure_initialized()
@@ -262,11 +262,11 @@ async def test_stt_silence_gate_and_whisper_phantom_filter(tmp_path: Path):
 def test_desktop_virtual_desktop_and_existing_chrome_close_tab():
     from unittest.mock import patch
 
-    from jarvis.node.desktop import DesktopController
+    from ultron.node.desktop import DesktopController
 
     dc = DesktopController()
     with (
-        patch("jarvis.node.desktop.get_virtual_desktop_info", return_value=(2, 1)),
+        patch("ultron.node.desktop.get_virtual_desktop_info", return_value=(2, 1)),
         patch("pyautogui.hotkey") as m_hotkey,
     ):
         res_other = dc.dispatch("switch_desktop", {"direction": "other"})
@@ -278,7 +278,7 @@ def test_desktop_virtual_desktop_and_existing_chrome_close_tab():
         m_hotkey.assert_called_with("win", "ctrl", "left")
 
     with (
-        patch("jarvis.node.desktop.bring_hwnd_to_front"),
+        patch("ultron.node.desktop.bring_hwnd_to_front"),
         patch.object(
             dc,
             "_enumerate_browser_tabs_uia",
@@ -296,13 +296,13 @@ def test_desktop_virtual_desktop_and_existing_chrome_close_tab():
 def test_win32_window_shape_clips_centered_circle_for_non_square_hwnd():
     from unittest.mock import patch
 
-    from jarvis.widget.hud import _apply_win32_window_shape
+    from ultron.widget.hud import _apply_win32_window_shape
 
     if sys.platform != "win32":
         return
 
     with (
-        patch("jarvis.widget.hud._find_widget_hwnd", return_value=99999),
+        patch("ultron.widget.hud._find_widget_hwnd", return_value=99999),
         patch("win32gui.GetWindowRect", return_value=(100, 100, 393, 359)),
         patch("win32gui.EnumChildWindows"),
         patch("ctypes.windll.gdi32.CreateEllipticRgn", return_value=1) as m_ellipse,

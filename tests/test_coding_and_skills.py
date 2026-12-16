@@ -6,17 +6,17 @@ from pathlib import Path
 
 import pytest
 
-from jarvis.config import Settings
-from jarvis.hub.memory import MemoryStore
-from jarvis.hub.registry import DeviceRegistry
-from jarvis.hub.tools import build_tool_registry
-from jarvis.hub.tools.base import ToolContext
+from ultron.config import Settings
+from ultron.hub.memory import MemoryStore
+from ultron.hub.registry import DeviceRegistry
+from ultron.hub.tools import build_tool_registry
+from ultron.hub.tools.base import ToolContext
 
 
 def _ctx(tmp_path: Path) -> tuple[ToolContext, object]:
     settings = Settings(
         base_dir=tmp_path,
-        jarvis_auth_token="tok",
+        ultron_auth_token="tok",
         coding_workspace=str(tmp_path),
     ).ensure_initialized()
     mem = MemoryStore(settings.db_path)

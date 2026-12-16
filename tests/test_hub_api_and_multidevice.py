@@ -6,14 +6,14 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from jarvis.config import Settings
-from jarvis.hub.app import create_app
+from ultron.config import Settings
+from ultron.hub.app import create_app
 
 
 def _test_settings(tmp_path: Path) -> Settings:
     return Settings(
         base_dir=tmp_path,
-        jarvis_auth_token="super-secret-token",
+        ultron_auth_token="super-secret-token",
         offline_mode=True,
         whatsapp_verify_token="wa-verify-123",
         whatsapp_allowed_numbers="+15551234567",
@@ -89,11 +89,11 @@ def test_websocket_node_registration_and_whatsapp_bridge(tmp_path: Path):
 def test_hub_scheduler_and_mcp_server_import(tmp_path: Path):
     import asyncio
 
-    from jarvis.hub.memory import MemoryStore
-    from jarvis.hub.scheduler import ReminderScheduler
-    from jarvis.mcp.server import mcp
+    from ultron.hub.memory import MemoryStore
+    from ultron.hub.scheduler import ReminderScheduler
+    from ultron.mcp.server import mcp
 
-    assert mcp.name == "jarvis-hub"
+    assert mcp.name == "ultron-hub"
 
     mem = MemoryStore(tmp_path / "sched.db")
     mem.add_reminder("Standup Alert", "2000-01-01T09:00:00")
@@ -111,18 +111,18 @@ def test_hub_scheduler_and_mcp_server_import(tmp_path: Path):
 
 
 def test_hub_url_resolution(tmp_path: Path):
-    local_cfg = Settings(base_dir=tmp_path, jarvis_host="0.0.0.0", jarvis_port=8420)
+    local_cfg = Settings(_env_file=None, base_dir=tmp_path, ultron_host="0.0.0.0", ultron_port=8420)
     assert local_cfg.resolved_hub_http_url == "http://127.0.0.1:8420"
     assert local_cfg.resolved_hub_ws_url == "ws://127.0.0.1:8420/ws"
 
-    edge_https = Settings(base_dir=tmp_path, jarvis_hub_url="https://jarvis-edge-hub.example.workers.dev/")
-    assert edge_https.resolved_hub_http_url == "https://jarvis-edge-hub.example.workers.dev"
-    assert edge_https.resolved_hub_ws_url == "wss://jarvis-edge-hub.example.workers.dev/ws"
+    edge_https = Settings(_env_file=None, base_dir=tmp_path, ultron_hub_url="https://ultron-edge-hub.example.workers.dev/")
+    assert edge_https.resolved_hub_http_url == "https://ultron-edge-hub.example.workers.dev"
+    assert edge_https.resolved_hub_ws_url == "wss://ultron-edge-hub.example.workers.dev/ws"
 
-    edge_wss = Settings(base_dir=tmp_path, jarvis_hub_url="wss://jarvis-edge-hub.example.workers.dev/ws")
-    assert edge_wss.resolved_hub_http_url == "https://jarvis-edge-hub.example.workers.dev"
-    assert edge_wss.resolved_hub_ws_url == "wss://jarvis-edge-hub.example.workers.dev/ws"
+    edge_wss = Settings(_env_file=None, base_dir=tmp_path, ultron_hub_url="wss://ultron-edge-hub.example.workers.dev/ws")
+    assert edge_wss.resolved_hub_http_url == "https://ultron-edge-hub.example.workers.dev"
+    assert edge_wss.resolved_hub_ws_url == "wss://ultron-edge-hub.example.workers.dev/ws"
 
-    lan_ws = Settings(base_dir=tmp_path, jarvis_hub_url="ws://192.168.1.50:8420/ws/")
+    lan_ws = Settings(_env_file=None, base_dir=tmp_path, ultron_hub_url="ws://192.168.1.50:8420/ws/")
     assert lan_ws.resolved_hub_http_url == "http://192.168.1.50:8420"
     assert lan_ws.resolved_hub_ws_url == "ws://192.168.1.50:8420/ws"

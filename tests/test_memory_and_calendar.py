@@ -5,11 +5,11 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from jarvis.hub.memory import MemoryStore
+from ultron.hub.memory import MemoryStore
 
 
 def test_memory_notes_fts_and_interactions(tmp_path: Path):
-    mem = MemoryStore(tmp_path / "jarvis.db")
+    mem = MemoryStore(tmp_path / "ultron.db")
     mem.save_note("WiFi Password", "Guest network password is blue-falcon-42", tags="home,network")
     mem.store_interaction(
         "What is the WiFi password?",
@@ -32,7 +32,7 @@ def test_memory_notes_fts_and_interactions(tmp_path: Path):
 
 
 def test_calendar_no_duplicate_ids_and_reminder_sync(tmp_path: Path):
-    mem = MemoryStore(tmp_path / "jarvis.db")
+    mem = MemoryStore(tmp_path / "ultron.db")
     e1 = mem.add_calendar_event("Standup", "2099-05-10", "09:00", "Daily sync")
     e2 = mem.add_calendar_event("Dentist", "2099-05-11", "14:00")
     assert e1["id"] != e2["id"]
@@ -50,7 +50,7 @@ def test_calendar_no_duplicate_ids_and_reminder_sync(tmp_path: Path):
 
 
 def test_due_reminders_and_contacts(tmp_path: Path):
-    mem = MemoryStore(tmp_path / "jarvis.db")
+    mem = MemoryStore(tmp_path / "ultron.db")
     rid = mem.add_reminder("Call Mom", "2000-01-01T08:00:00", target_device_id="phone")
     due = mem.get_due_reminders("2026-01-01T00:00:00")
     assert len(due) == 1 and due[0]["id"] == rid

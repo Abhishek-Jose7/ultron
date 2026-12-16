@@ -1,4 +1,4 @@
--- Cloudflare D1 Schema for JARVIS Edge Hub (Zero-Credit-Card Persistent Brain & Agenda)
+-- Cloudflare D1 Schema for ULTRON Edge Hub (Zero-Credit-Card Persistent Brain & Agenda)
 
 CREATE TABLE IF NOT EXISTS notes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
