@@ -12,7 +12,7 @@ import {
   wavStats,
 } from "../src/llm";
 import { EdgeMemoryStore } from "../src/memory";
-import { popSpeakableClauses, verifySecretToken } from "../src/types";
+import { popSpeakableClauses, sanitizeForSpeech, verifySecretToken } from "../src/types";
 
 const AUTH = { Authorization: "Bearer test-edge-secret" };
 
@@ -174,10 +174,57 @@ describe("ULTRON Edge Hub (Cloudflare Workers + SQLite DO + D1)", () => {
     expect(ytData.text).toContain("how to make a christmas tree");
     expect(ytData.text).toContain('"autoplay":true');
 
+    // Cross-window dictation & type_in_window dispatch live RPC over WebSocket
+    const dictChat = await SELF.fetch("http://example.com/api/chat", {
+      method: "POST",
+      headers: { ...AUTH, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: "open antigravity and let me dictate a prompt",
+        device_id: "laptop-win32",
+        session_id: "s-dict",
+      }),
+    });
+    expect(dictChat.status).toBe(200);
+    const dictData = (await dictChat.json()) as { text: string; engine: string };
+    expect(dictData.engine).toBe("fast-path");
+    expect(dictData.text).toContain("start_dictation");
+    expect(dictData.text).toContain("antigravity");
+
+    const tellChat = await SELF.fetch("http://example.com/api/chat", {
+      method: "POST",
+      headers: { ...AUTH, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: "tell antigravity to summarize this repo",
+        device_id: "laptop-win32",
+        session_id: "s-dict",
+      }),
+    });
+    expect(tellChat.status).toBe(200);
+    const tellData = (await tellChat.json()) as { text: string; engine: string };
+    expect(tellData.engine).toBe("fast-path");
+    expect(tellData.text).toContain("desktop_action");
+    expect(tellData.text).toContain("type_in_window");
+    expect(tellData.text).toContain("summarize this repo");
+
     // Ordinal numbers must not fracture TTS into choppy fragments
     const splitCheck = popSpeakableClauses("1. Gather branches. 2. Decorate carefully. Enjoy the glow.");
     expect(splitCheck.clauses).toEqual(["1. Gather branches.", "2. Decorate carefully.", "Enjoy the glow."]);
     expect(splitCheck.remainder).toBe("");
+
+    // sanitizeForSpeech removes markdown dividers, URLs, and leading list numbers
+    expect(sanitizeForSpeech("1. Open Antigravity\n2. Type prompt --- https://example.com/docs")).toBe(
+      "Open Antigravity Type prompt example.com"
+    );
+
+    // /api/tts endpoint responds cleanly
+    const ttsResp = await SELF.fetch("http://example.com/api/tts", {
+      method: "POST",
+      headers: { ...AUTH, "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Systems nominal." }),
+    });
+    expect(ttsResp.status).toBe(200);
+    const ttsJson = (await ttsResp.json()) as { audio_b64: string; audio_mime: string };
+    expect(typeof ttsJson.audio_b64).toBe("string");
 
     // Confirmation gate blocks shutdown until approved
     const shutResp = await SELF.fetch("http://example.com/api/chat", {

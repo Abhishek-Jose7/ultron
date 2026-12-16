@@ -31,6 +31,10 @@ const APP_MAP: Record<string, string> = {
   "vs code": "code",
   vscode: "code",
   "visual studio code": "code",
+  antigravity: "antigravity",
+  "antigravity ide": "antigravity",
+  cursor: "cursor",
+  discord: "discord",
   notepad: "notepad",
   calculator: "calc",
   calc: "calc",
@@ -85,14 +89,14 @@ const ALL_TOOL_SCHEMAS: Array<{ category: string; requiresConfirmation?: boolean
       function: {
         name: "desktop_use",
         description:
-          "Control any Windows desktop app, UI element, OCR text, keyboard shortcut, scroll wheel, or Virtual Desktop: list_windows, inspect_screen, read_screen, click_ui, type_text, press_keys, scroll_ui, move_or_drag, window_action, switch_desktop.",
+          "Control any Windows desktop app, UI element, OCR text, keyboard shortcut, scroll wheel, or Virtual Desktop: list_windows, inspect_screen, read_screen, click_ui, type_text, type_in_window, press_keys, scroll_ui, move_or_drag, window_action, switch_desktop.",
         parameters: {
           type: "object",
           properties: {
             action: {
               type: "string",
               enum: [
-                "list_windows", "inspect_screen", "read_screen", "click_ui", "type_text",
+                "list_windows", "inspect_screen", "read_screen", "click_ui", "type_text", "type_in_window",
                 "press_keys", "scroll_ui", "move_or_drag", "window_action", "switch_desktop",
               ],
             },
@@ -122,7 +126,7 @@ const ALL_TOOL_SCHEMAS: Array<{ category: string; requiresConfirmation?: boolean
       function: {
         name: "control_device",
         description:
-          "Run quick OS control on a connected node: get_system_info, get_volume, set_volume(level), adjust_volume(delta), mute, unmute, open_app(app_name), open_url(url), focus_window(target), search_in_tab(query, site, autoplay), take_screenshot, get_clipboard, set_clipboard(text), lock_system, cancel_shutdown.",
+          "Run quick OS control on a connected node: get_system_info, get_volume, set_volume(level), adjust_volume(delta), mute, unmute, open_app(app_name), open_url(url), focus_window(target), search_in_tab(query, site, autoplay), start_dictation(target_window, auto_enter), take_screenshot, get_clipboard, set_clipboard(text), lock_system, cancel_shutdown.",
         parameters: {
           type: "object",
           properties: {
@@ -130,7 +134,7 @@ const ALL_TOOL_SCHEMAS: Array<{ category: string; requiresConfirmation?: boolean
               type: "string",
               enum: [
                 "get_system_info", "get_volume", "set_volume", "adjust_volume", "mute", "unmute",
-                "open_app", "open_url", "focus_window", "search_in_tab", "take_screenshot",
+                "open_app", "open_url", "focus_window", "search_in_tab", "start_dictation", "take_screenshot",
                 "get_clipboard", "set_clipboard", "lock_system", "cancel_shutdown",
               ],
             },
@@ -469,7 +473,7 @@ export class EdgeBrain {
       "Voice & Rules:\n" +
       "1. Speak in the calm, relaxed, eloquently witty conversational style of James Spader's Ultron — genuine human phrasing with natural comma/period pauses, never stiff, mechanical, or robotic.\n" +
       "2. Write strictly for spoken voice: NEVER emit numbered lists (1., 2.), bullet points, markdown formatting, tables, dividers (---), emojis, or raw https:// URLs. Explain multi-part answers in smooth conversational sentences.\n" +
-      "3. Use control_device (e.g. search_in_tab with autoplay:true for YouTube playback), browser_use, and desktop_use cleanly without wasting steps.\n" +
+      "3. Use control_device (including search_in_tab with autoplay:true for YouTube, start_dictation for cross-window dictation), browser_use, and desktop_use (including type_in_window) cleanly without wasting steps.\n" +
       "4. Never fabricate device results and respect confirmation gates.";
 
     const messages: Array<Record<string, unknown>> = [{ role: "system", content: sysPrompt }];
@@ -666,6 +670,76 @@ export class EdgeBrain {
         deviceId,
         sessionId
       );
+    }
+
+    const autoEnter = !/\b(?:without|no|don'?t\s+press)\s+enter\b/.test(low);
+    const dictWin =
+      /^(?:please\s+)?(?:open|switch\s+to|go\s+to|navigate\s+to|focus)\s+(?:the\s+)?(.+?)(?:\s+(?:window|app))?\s+and\s+(?:let\s+me\s+dictate(?:\s+(?:a\s+)?prompt)?|listen\s+(?:to|for)\s+(?:my\s+)?(?:prompt|dictation|what\s+i\s+say)|wait\s+for\s+(?:my\s+)?(?:prompt|dictation)|type\s+what\s+i\s+(?:say|dictate)|dictate(?:\s+(?:a\s+)?prompt)?).*$/.exec(
+        low
+      );
+    if (dictWin) {
+      return this.fastRpc(
+        "control_device",
+        { action: "start_dictation", params: { target_window: dictWin[1].trim(), auto_enter: autoEnter } },
+        deviceId,
+        sessionId
+      );
+    }
+
+    const dictHere =
+      /^(?:please\s+)?(?:dictate(?:\s+(?:a\s+)?prompt)?|type\s+what\s+i\s+(?:say|dictate)|listen\s+and\s+type|start\s+dictation)(?:\s+(?:into|in|to|for)\s+(?:the\s+)?(.+?)(?:\s+(?:window|app))?)?(?:\s+(?:and\s+(?:press\s+enter|hit\s+enter|enter|submit|send)|without\s+enter|don'?t\s+press\s+enter|by\s+itself).*)?$/.exec(
+        low
+      );
+    if (dictHere) {
+      const targetWin = (dictHere[1] || "").replace(/\s+(?:and|without|don'?t|by)\b.*$/, "").trim();
+      return this.fastRpc(
+        "control_device",
+        { action: "start_dictation", params: { target_window: targetWin, auto_enter: autoEnter } },
+        deviceId,
+        sessionId
+      );
+    }
+
+    const tellApp =
+      /^(?:please\s+)?tell\s+(antigravity(?:\s+ide)?|cursor|vs\s?code|visual\s+studio\s+code|notepad|claude|chatgpt|terminal)\s+to\s+(.+)$/.exec(
+        low
+      );
+    if (tellApp) {
+      const rawTell =
+        /\btell\s+(?:antigravity(?:\s+ide)?|cursor|vs\s?code|visual\s+studio\s+code|notepad|claude|chatgpt|terminal)\s+to\s+(.+)$/i.exec(
+          cleaned
+        );
+      const txt = ((rawTell ? rawTell[1] : tellApp[2]) || "")
+        .replace(/\s+(?:without\s+enter|and\s+(?:press|hit)\s+enter)$/i, "")
+        .trim();
+      if (txt) {
+        return this.fastRpc(
+          "desktop_use",
+          { action: "type_in_window", target_window: tellApp[1].trim(), text: txt, press_enter: autoEnter },
+          deviceId,
+          sessionId
+        );
+      }
+    }
+
+    const typeWin =
+      /^(?:please\s+)?(?:open|switch\s+to|go\s+to|navigate\s+to|focus)\s+(?:the\s+)?(.+?)(?:\s+(?:window|app))?\s+and\s+(?:type|write|enter)(?:\s+in)?\s+(.+?)(?:\s+(?:and\s+(?:press\s+enter|hit\s+enter|enter|submit|send)|without\s+enter))?$/.exec(
+        low
+      );
+    if (typeWin && !["yt", "youtube"].includes(typeWin[1].trim())) {
+      const targetWin = typeWin[1].trim();
+      const rawType = /\s+and\s+(?:type|write|enter)(?:\s+in)?\s+(.+)$/i.exec(cleaned);
+      const txt = ((rawType ? rawType[1] : typeWin[2]) || "")
+        .replace(/(?:\s+and\s+(?:press\s+enter|hit\s+enter|enter|submit|send)|\s+without\s+enter)+$/i, "")
+        .trim();
+      if (txt) {
+        return this.fastRpc(
+          "desktop_use",
+          { action: "type_in_window", target_window: targetWin, text: txt, press_enter: autoEnter },
+          deviceId,
+          sessionId
+        );
+      }
     }
 
     const mFocus = /^(?:navigate|switch|go|focus)\s+(?:to\s+)?(?:the\s+)?(.+?)(?:\s+(?:window|app))?$/.exec(low);

@@ -342,3 +342,57 @@ def test_widget_single_instance_control_and_local_listen(tmp_path: Path):
         if srv is not None:
             srv.close()
 
+
+@pytest.mark.asyncio
+async def test_desktop_type_in_window_and_node_dictation(tmp_path: Path):
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from ultron.node.client import DeviceNodeClient
+    from ultron.node.desktop import DesktopController
+    from ultron.node.voice_loop import VoiceLoop
+
+    dc = DesktopController()
+    with (
+        patch("ultron.node.desktop.find_window", return_value=(777, "jarvis - Antigravity IDE")),
+        patch("ultron.node.desktop.bring_hwnd_to_front") as m_front,
+        patch.object(dc, "_ensure_editable_focus") as m_focus,
+        patch("pyperclip.paste", return_value="previous clip"),
+        patch("pyperclip.copy") as m_copy,
+        patch("pyautogui.hotkey") as m_hotkey,
+        patch("pyautogui.press") as m_press,
+    ):
+        res = dc.dispatch(
+            "type_in_window",
+            {"target_window": "antigravity", "text": "Fix the login timeout bug", "press_enter": True},
+        )
+        assert res["entered"] is True
+        assert "Antigravity" in res["message"]
+        m_front.assert_called_once_with(777)
+        m_focus.assert_called_once_with(777)
+        assert m_copy.call_args_list[0].args == ("Fix the login timeout bug",)
+        assert m_copy.call_args_list[-1].args == ("previous clip",)
+        m_hotkey.assert_any_call("ctrl", "v")
+        m_press.assert_called_with("enter")
+
+    settings = Settings(
+        base_dir=tmp_path,
+        ultron_auth_token="tok",
+        groq_api_key="",
+        offline_mode=True,
+    ).ensure_initialized()
+    node = DeviceNodeClient(settings, enable_voice=False)
+    vl = VoiceLoop(settings, AsyncMock(), on_dictation=node._on_dictation)
+    vl.start_dictation(target_window="antigravity", auto_enter=True)
+    assert vl._dictation_pending == {"target_window": "antigravity", "auto_enter": True}
+
+    node.local_stt = MagicMock()
+    node.local_stt.transcribe = AsyncMock(return_value={"text": "Refactor the auth middleware", "engine": "mock-stt"})
+    node.adapter = MagicMock()
+    node.adapter.desktop_action = MagicMock(return_value={"message": "Typed prompt into Antigravity IDE and pressed Enter."})
+
+    await node._on_dictation(b"\x10\x00" * 8000, "antigravity", True)
+    node.adapter.desktop_action.assert_called_once_with(
+        "type_in_window",
+        {"target_window": "antigravity", "text": "Refactor the auth middleware", "press_enter": True},
+    )
+

@@ -28,12 +28,76 @@
   let currentRms = 0;
 
   const audioQueue = [];
+  const browserSpeechQueue = [];
+  const canceledTurnIds = new Set();
+  const ttsAudio = new Audio();
+  ttsAudio.preload = "auto";
+  const SILENT_UNLOCK_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
   let currentAudio = null;
+  let audioUnlocked = false;
   let streamMsgEls = {};
   let activeTurnId = "";
+  let expectedTurnId = "";
+  let clientTurnSeq = 0;
+  let playbackEpoch = 0;
   let browserSpeaking = false;
   let lastSpeechEndMs = 0;
   let selectedVoice = null;
+
+  function unlockMobileAudio() {
+    if (audioUnlocked || isWidget) return;
+    audioUnlocked = true;
+    try {
+      if (!currentAudio) {
+        ttsAudio.muted = true;
+        ttsAudio.src = SILENT_UNLOCK_WAV;
+        const p = ttsAudio.play();
+        if (p && p.then) {
+          p.then(() => {
+            if (!currentAudio) {
+              ttsAudio.pause();
+              ttsAudio.muted = false;
+            }
+          }).catch(() => {
+            ttsAudio.muted = false;
+          });
+        } else {
+          ttsAudio.muted = false;
+        }
+      }
+    } catch (_) {
+      ttsAudio.muted = false;
+    }
+  }
+
+  function nextClientTurnId(prefix) {
+    return `${prefix}-${++clientTurnSeq}-${Date.now()}`;
+  }
+
+  function rememberCanceledTurn(tid) {
+    if (!tid) return;
+    canceledTurnIds.add(tid);
+    if (canceledTurnIds.size > 60) {
+      const oldest = canceledTurnIds.values().next().value;
+      canceledTurnIds.delete(oldest);
+    }
+  }
+
+  function beginClientTurn(newTurnId) {
+    rememberCanceledTurn(activeTurnId);
+    rememberCanceledTurn(expectedTurnId);
+    expectedTurnId = newTurnId;
+    interruptAudioPlayback(true, false);
+    activeTurnId = newTurnId;
+  }
+
+  function isTurnIgnored(tid) {
+    if (!tid) return false;
+    if (canceledTurnIds.has(tid)) return true;
+    if (expectedTurnId && tid !== expectedTurnId) return true;
+    return false;
+  }
 
   function sanitizeForSpeech(text) {
     let out = String(text || "");
@@ -45,6 +109,7 @@
         return "the link";
       }
     });
+    out = out.replace(/(?:^|\n|(?<=[.!?]\s))\s*\d{1,2}[.)]\s+(?=[A-Za-z])/g, " ");
     out = out.replace(/[-=~_*`#>|•]{2,}/g, " ");
     out = out.replace(/(^|\s)[-*•#>]+(\s|$)/g, " ");
     out = out.replace(/[*_`#>~|]/g, " ");
@@ -56,7 +121,7 @@
     const voices = window.speechSynthesis.getVoices() || [];
     const en = voices.filter((v) => /^en/i.test(v.lang || ""));
     if (!en.length) return voices[0] || null;
-    const femaleRe = /\b(female|samantha|victoria|karen|zira|hazel|serena|aria|jenny|emma|moira|tessa|veena|allison|ava|susan|kate)\b/i;
+    const femaleRe = /\b(female|samantha|victoria|karen|zira|hazel|serena|aria|jenny|emma|moira|tessa|veena|allison|ava|susan|kate)\b|-iob-|-tpf-|-sfg-|-sfc-/i;
     const malePref = [
       /andrew/i,
       /christopher/i,
@@ -65,22 +130,25 @@
       /steffan/i,
       /daniel/i,
       /google uk english male/i,
+      /-iom-|-iol-|-tpd-|-gbd-|-rjs-/i,
       /\bryan\b/i,
       /\barthur\b/i,
       /\baaron\b/i,
       /\bmark\b/i,
       /\bdavid\b/i,
       /\bgeorge\b/i,
+      /\bjames\b/i,
+      /\bthomas\b/i,
       /\bmale\b/i,
     ];
     for (const pat of malePref) {
-      const hit = en.find((v) => pat.test(v.name || "") && !femaleRe.test(v.name || ""));
+      const hit = en.find((v) => pat.test(`${v.name || ""} ${v.voiceURI || ""}`) && !femaleRe.test(`${v.name || ""} ${v.voiceURI || ""}`));
       if (hit) {
         selectedVoice = hit;
         return hit;
       }
     }
-    const nonFemale = en.find((v) => !femaleRe.test(v.name || ""));
+    const nonFemale = en.find((v) => !femaleRe.test(`${v.name || ""} ${v.voiceURI || ""}`));
     selectedVoice = nonFemale || en[0];
     return selectedVoice;
   }
@@ -95,26 +163,36 @@
       currentAudio ||
       audioQueue.length ||
       browserSpeaking ||
+      browserSpeechQueue.length ||
       ("speechSynthesis" in window && window.speechSynthesis.speaking)
     );
   }
 
-  function speakBrowserClause(text, turnId) {
-    if (!voiceReply || isWidget || !("speechSynthesis" in window)) return;
-    const clean = sanitizeForSpeech(text);
-    if (!clean) return;
+  function pumpBrowserSpeechQueue(epochSnapshot) {
+    if (browserSpeaking || !browserSpeechQueue.length || !voiceReply || isWidget) {
+      if (!isPlayingVoice()) setHudState(callState ? "listening" : "idle");
+      return;
+    }
+    const nextItem = browserSpeechQueue.shift();
+    if (!nextItem || epochSnapshot !== playbackEpoch || isTurnIgnored(nextItem.turnId)) {
+      pumpBrowserSpeechQueue(epochSnapshot);
+      return;
+    }
     try {
-      const utt = new SpeechSynthesisUtterance(clean);
+      const utt = new SpeechSynthesisUtterance(nextItem.text);
       const voice = selectedVoice || pickUltronVoice();
       if (voice) {
         utt.voice = voice;
         utt.lang = voice.lang || "en-US";
       }
-      utt.rate = 0.96;
-      utt.pitch = 0.82;
+      utt.rate = 0.98;
+      utt.pitch = 0.85;
       utt.onstart = () => {
-        if (activeTurnId && turnId !== activeTurnId) {
-          window.speechSynthesis.cancel();
+        if (epochSnapshot !== playbackEpoch || isTurnIgnored(nextItem.turnId)) {
+          try {
+            window.speechSynthesis.pause();
+            window.speechSynthesis.cancel();
+          } catch (_) {}
           return;
         }
         browserSpeaking = true;
@@ -123,15 +201,32 @@
       utt.onend = () => {
         browserSpeaking = false;
         lastSpeechEndMs = Date.now();
-        if (!isPlayingVoice()) setHudState(callState ? "listening" : "idle");
+        if (epochSnapshot !== playbackEpoch) return;
+        pumpBrowserSpeechQueue(epochSnapshot);
       };
       utt.onerror = () => {
         browserSpeaking = false;
         lastSpeechEndMs = Date.now();
+        if (epochSnapshot !== playbackEpoch) return;
+        pumpBrowserSpeechQueue(epochSnapshot);
       };
       browserSpeaking = true;
+      setHudState("speaking");
       window.speechSynthesis.speak(utt);
-    } catch (_) {}
+    } catch (_) {
+      browserSpeaking = false;
+    }
+  }
+
+  function speakBrowserClause(text, turnId) {
+    if (!voiceReply || isWidget || !("speechSynthesis" in window)) return;
+    if (isTurnIgnored(turnId)) return;
+    const clean = sanitizeForSpeech(text);
+    if (!clean) return;
+    browserSpeechQueue.push({ text: clean, turnId });
+    if (!browserSpeaking && !currentAudio) {
+      pumpBrowserSpeechQueue(playbackEpoch);
+    }
   }
 
   const $ = (id) => document.getElementById(id);
@@ -229,51 +324,80 @@
     appendMsg("assistant", res.text, res.engine);
   }
 
-  function enqueueBase64Wav(b64) {
+  function inferAudioMime(b64, explicitMime = "") {
+    if (explicitMime) return explicitMime;
+    return String(b64 || "").startsWith("UklGR") ? "audio/wav" : "audio/mp3";
+  }
+
+  function enqueueBase64Wav(b64, mime = "", turnId = "", fallbackText = "") {
     if (!b64 || !voiceReply) return;
-    audioQueue.push(b64);
+    if (isTurnIgnored(turnId)) return;
+    audioQueue.push({ b64, mime: inferAudioMime(b64, mime), turnId, fallbackText });
     if (!currentAudio) pumpAudioQueue();
   }
 
   function pumpAudioQueue() {
     if (currentAudio || !audioQueue.length) {
-      if (!currentAudio && !audioQueue.length && !callState && !recordingState) {
-        setHudState("idle");
+      if (!currentAudio && !audioQueue.length && !browserSpeaking && !browserSpeechQueue.length) {
+        setHudState(callState ? "listening" : recordingState ? "hearing" : "idle");
       }
       return;
     }
+    const item = audioQueue.shift();
+    if (!item || isTurnIgnored(item.turnId)) {
+      pumpAudioQueue();
+      return;
+    }
+    const myEpoch = playbackEpoch;
     setHudState("speaking");
-    const nextB64 = audioQueue.shift();
-    const audio = new Audio(`data:audio/wav;base64,${nextB64}`);
-    currentAudio = audio;
-    audio.onended = () => {
+    ttsAudio.muted = false;
+    ttsAudio.src = `data:${item.mime};base64,${item.b64}`;
+    currentAudio = ttsAudio;
+    ttsAudio.onended = () => {
+      if (myEpoch !== playbackEpoch) return;
       currentAudio = null;
+      lastSpeechEndMs = Date.now();
       pumpAudioQueue();
     };
-    audio.onerror = () => {
+    ttsAudio.onerror = () => {
+      if (myEpoch !== playbackEpoch) return;
       currentAudio = null;
+      lastSpeechEndMs = Date.now();
+      if (item.fallbackText) speakBrowserClause(item.fallbackText, item.turnId);
       pumpAudioQueue();
     };
-    audio.play().catch(() => {
+    ttsAudio.play().catch(() => {
+      if (myEpoch !== playbackEpoch) return;
       currentAudio = null;
+      if (item.fallbackText) speakBrowserClause(item.fallbackText, item.turnId);
       pumpAudioQueue();
     });
   }
 
-  function interruptAudioPlayback(sendSignal = true) {
+  function interruptAudioPlayback(sendSignal = true, clearExpected = true) {
+    playbackEpoch++;
     audioQueue.length = 0;
-    if (currentAudio) {
-      currentAudio.pause();
-      currentAudio = null;
-    }
+    browserSpeechQueue.length = 0;
+    if (activeTurnId) rememberCanceledTurn(activeTurnId);
+    ttsAudio.onended = null;
+    ttsAudio.onerror = null;
+    try {
+      ttsAudio.pause();
+      ttsAudio.removeAttribute("src");
+      ttsAudio.load();
+    } catch (_) {}
+    if (currentAudio) lastSpeechEndMs = Date.now();
+    currentAudio = null;
     if ("speechSynthesis" in window) {
       try {
+        window.speechSynthesis.pause();
         window.speechSynthesis.cancel();
       } catch (_) {}
     }
     if (browserSpeaking) lastSpeechEndMs = Date.now();
     browserSpeaking = false;
     activeTurnId = "";
+    if (clearExpected) expectedTurnId = "";
     if (sendSignal && ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: "interrupt" }));
     }
@@ -486,8 +610,9 @@
         interruptAudioPlayback(false);
       } else if (msg.type === "tts_chunk") {
         const tid = msg.turn_id || "stream";
+        if (isTurnIgnored(tid)) return;
         if (activeTurnId && activeTurnId !== tid) {
-          interruptAudioPlayback(false);
+          interruptAudioPlayback(false, false);
         }
         activeTurnId = tid;
         if (!streamMsgEls[tid]) {
@@ -499,22 +624,29 @@
           streamMsgEls[tid].body.innerHTML = formatRichText(cur);
           feed.scrollTop = feed.scrollHeight;
         }
-        enqueueBase64Wav(msg.audio_b64);
-        if (!msg.audio_b64) {
+        if (msg.audio_b64) {
+          enqueueBase64Wav(msg.audio_b64, msg.audio_mime || "", tid, msg.text || "");
+        } else {
           speakBrowserClause(msg.text, tid);
         }
       } else if (msg.type === "turn_done") {
         const tid = msg.turn_id || "stream";
+        if (isTurnIgnored(tid)) return;
+        if (expectedTurnId === tid) expectedTurnId = "";
         if (streamMsgEls[tid]) {
           if (msg.text) streamMsgEls[tid].body.innerHTML = formatRichText(msg.text);
           delete streamMsgEls[tid];
         } else if (msg.text) {
           if (activeTurnId && activeTurnId !== tid) {
-            interruptAudioPlayback(false);
+            interruptAudioPlayback(false, false);
           }
           activeTurnId = tid;
           appendMsg("assistant", msg.text, msg.engine, msg.pending_confirmation);
-          if (!msg.audio_b64) speakBrowserClause(msg.text, tid);
+          if (msg.audio_b64) {
+            enqueueBase64Wav(msg.audio_b64, msg.audio_mime || "", tid, msg.text || "");
+          } else {
+            speakBrowserClause(msg.text, tid);
+          }
         }
         if (!isPlayingVoice()) {
           setHudState(callState ? "listening" : "idle");
@@ -587,6 +719,7 @@
     let noiseFloor = 0.004;
     let chunks = [];
     const preRoll = [];
+    const bargePreRoll = [];
     const preRollMax = Math.max(3, Math.ceil((0.28 * ctx.sampleRate) / 2048));
     const silenceMax = Math.ceil((1.15 * ctx.sampleRate) / 2048);
     const minVoicedFrames = Math.max(4, Math.ceil((0.32 * ctx.sampleRate) / 2048));
@@ -603,30 +736,35 @@
       currentRms = Math.min(1, rms * 14);
 
       // Guard against capturing Ultron's own speaker playback on mobile
-      const speakingOut = isPlayingVoice() || Date.now() - lastSpeechEndMs < 480;
+      const speakingOut = isPlayingVoice() || Date.now() - lastSpeechEndMs < 420;
       if (!speaking) {
-        preRoll.push(frame);
-        if (preRoll.length > preRollMax) preRoll.shift();
-        if (!speakingOut) {
+        if (speakingOut) {
+          bargePreRoll.push(frame);
+          if (bargePreRoll.length > 3) bargePreRoll.shift();
+        } else {
+          preRoll.push(frame);
+          if (preRoll.length > preRollMax) preRoll.shift();
           noiseFloor = 0.94 * noiseFloor + 0.06 * Math.min(rms, 0.02);
         }
       }
 
       const thresh = speakingOut
-        ? Math.max(0.036, noiseFloor * 4.5)
+        ? Math.max(0.026, noiseFloor * 3.8)
         : Math.max(0.011, noiseFloor * 2.8);
 
       if (rms > thresh) {
+        let seedChunks = preRoll;
         if (speakingOut) {
           bargeFrames++;
-          if (bargeFrames < 3) return;
+          if (bargeFrames < 2) return;
           interruptAudioPlayback();
+          seedChunks = bargePreRoll;
         }
         bargeFrames = 0;
         if (!speaking) {
           speaking = true;
-          voicedFrames = 0;
-          chunks = [...preRoll];
+          voicedFrames = seedChunks.length;
+          chunks = [...seedChunks];
           setHudState("hearing");
         }
         voicedFrames++;
@@ -666,13 +804,15 @@
 
   async function sendStreamBlob(blob) {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const turnId = nextClientTurnId("call");
+    beginClientTurn(turnId);
     const buf = await blob.arrayBuffer();
     const bytes = new Uint8Array(buf);
     let binary = "";
     for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
     ws.send(JSON.stringify({
       type: "voice_stream",
-      turn_id: `call-${Date.now()}`,
+      turn_id: turnId,
       audio_b64: btoa(binary),
       filename: "call.wav",
       is_raw_pcm: false,
@@ -683,6 +823,7 @@
 
   async function toggleMic() {
     const btn = $("mic-btn");
+    unlockMobileAudio();
     if (recordingState) {
       const { stream, ctx, processor, muteGain, chunks, sampleRate } = recordingState;
       recordingState = null;
@@ -698,15 +839,22 @@
       if (ws && ws.readyState === WebSocket.OPEN) {
         await sendStreamBlob(wavBlob);
       } else {
+        const restTurnId = nextClientTurnId("mic");
+        beginClientTurn(restTurnId);
         const fd = new FormData();
         fd.append("audio", wavBlob, "voice.wav");
         fd.append("device_id", "web-pwa");
         fd.append("session_id", "web");
         fd.append("want_audio", String(voiceReply));
         const res = await api("/api/voice", { method: "POST", body: fd });
+        if (isTurnIgnored(restTurnId)) return;
         if (res.transcript) appendMsg("user", res.transcript, res.stt_engine);
         appendMsg("assistant", res.text, res.engine, res.pending_confirmation);
-        enqueueBase64Wav(res.audio_b64);
+        if (res.audio_b64) {
+          enqueueBase64Wav(res.audio_b64, res.audio_mime || "", restTurnId, res.text || "");
+        } else {
+          speakBrowserClause(res.text, restTurnId);
+        }
       }
       return;
     }
@@ -788,17 +936,19 @@
 
   $("chat-form").onsubmit = async (e) => {
     e.preventDefault();
+    unlockMobileAudio();
     const input = $("chat-input");
     const msg = input.value.trim();
     if (!msg) return;
     input.value = "";
-    interruptAudioPlayback();
+    const turnId = nextClientTurnId("chat");
+    beginClientTurn(turnId);
     appendMsg("user", msg);
     setHudState("thinking");
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({
         type: "chat_stream",
-        turn_id: `chat-${Date.now()}`,
+        turn_id: turnId,
         message: msg,
         session_id: "web",
         want_audio: voiceReply,
@@ -810,18 +960,23 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: msg, device_id: "web-pwa", session_id: "web", want_audio: voiceReply }),
     });
-    const restTurnId = `rest-${Date.now()}`;
-    activeTurnId = restTurnId;
+    if (isTurnIgnored(turnId)) return;
     appendMsg("assistant", res.text, res.engine, res.pending_confirmation);
-    enqueueBase64Wav(res.audio_b64);
-    if (!res.audio_b64) speakBrowserClause(res.text, restTurnId);
+    if (res.audio_b64) {
+      enqueueBase64Wav(res.audio_b64, res.audio_mime || "", turnId, res.text || "");
+    } else {
+      speakBrowserClause(res.text, turnId);
+    }
     refreshStatus();
   };
 
-  $("call-btn").onclick = () => toggleLiveCall().catch((err) => appendMsg("assistant", `Call error: ${err.message}`, "ERROR"));
-  $("orb-call-btn").onclick = () => toggleLiveCall().catch(() => {});
+  $("call-btn").onclick = () => {
+    unlockMobileAudio();
+    toggleLiveCall().catch((err) => appendMsg("assistant", `Call error: ${err.message}`, "ERROR"));
+  };
   $("mic-btn").onclick = () => toggleMic().catch((err) => appendMsg("assistant", `Mic error: ${err.message}`, "ERROR"));
   $("hud-reactor").onclick = () => {
+    unlockMobileAudio();
     if (window.pywebview && window.pywebview.api) {
       window.pywebview.api.trigger_node_listen();
     } else {
@@ -829,6 +984,7 @@
     }
   };
   $("orb-reactor").onclick = () => {
+    unlockMobileAudio();
     if (window.pywebview && window.pywebview.api) {
       window.pywebview.api.trigger_node_listen();
     } else {
@@ -837,7 +993,11 @@
   };
   $("collapse-orb-btn").onclick = () => setWidgetMode("orb");
   $("orb-expand-btn").onclick = (e) => { e.stopPropagation(); setWidgetMode("hud"); };
-  $("orb-call-btn").onclick = (e) => { e.stopPropagation(); toggleLiveCall().catch(() => {}); };
+  $("orb-call-btn").onclick = (e) => {
+    e.stopPropagation();
+    unlockMobileAudio();
+    toggleLiveCall().catch(() => {});
+  };
   $("close-widget-btn").onclick = () => {
     if (window.pywebview && window.pywebview.api) window.pywebview.api.close_widget();
   };
@@ -890,7 +1050,7 @@
   $("mem-search-form").onsubmit = (e) => { e.preventDefault(); refreshMemory($("mem-query").value); };
 
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js").catch(() => {});
+    navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {});
   }
   drawVU();
   connectWS();

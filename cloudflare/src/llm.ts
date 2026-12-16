@@ -1,6 +1,6 @@
 /** Zero-card STT (Groq Whisper + silence/phantom guard) & multi-provider free LLM router. */
 
-import { logJson, OpenAIToolSchema, stripReasoningTags } from "./types";
+import { logJson, OpenAIToolSchema, sanitizeForSpeech, stripReasoningTags } from "./types";
 
 const WHISPER_PHANTOMS = new Set([
   "thank you",
@@ -46,6 +46,91 @@ export function decodeBase64Bytes(b64: string): Uint8Array {
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
+}
+
+export function encodeBase64Bytes(bytes: Uint8Array): string {
+  let bin = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(bin);
+}
+
+async function extractAudioBase64(out: unknown): Promise<{ audio_b64: string; audio_mime: string }> {
+  let bytes: Uint8Array | null = null;
+  if (out instanceof Response) {
+    bytes = new Uint8Array(await out.arrayBuffer());
+  } else if (typeof ReadableStream !== "undefined" && out instanceof ReadableStream) {
+    bytes = new Uint8Array(await new Response(out).arrayBuffer());
+  } else if (out instanceof ArrayBuffer) {
+    bytes = new Uint8Array(out);
+  } else if (ArrayBuffer.isView(out)) {
+    bytes = new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
+  } else if (out && typeof out === "object" && "audio" in out && typeof (out as { audio?: unknown }).audio === "string") {
+    const raw = (out as { audio: string }).audio.trim();
+    if (!raw) return { audio_b64: "", audio_mime: "" };
+    return { audio_b64: raw, audio_mime: raw.startsWith("UklGR") ? "audio/wav" : "audio/mp3" };
+  } else if (typeof out === "string") {
+    const s = out.trim();
+    if (!s) return { audio_b64: "", audio_mime: "" };
+    if (s.startsWith("SUQz") || s.startsWith("UklGR") || s.startsWith("//") || /^[A-Za-z0-9+/=\r\n]{40,}$/.test(s)) {
+      const clean = s.replace(/\s+/g, "");
+      return { audio_b64: clean, audio_mime: clean.startsWith("UklGR") ? "audio/wav" : "audio/mp3" };
+    }
+    const rawBytes = new Uint8Array(out.length);
+    for (let i = 0; i < out.length; i++) rawBytes[i] = out.charCodeAt(i) & 0xff;
+    bytes = rawBytes;
+  }
+
+  if (!bytes || bytes.byteLength < 64) {
+    return { audio_b64: "", audio_mime: "" };
+  }
+  const isWav =
+    bytes.byteLength >= 4 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46;
+  return {
+    audio_b64: encodeBase64Bytes(bytes),
+    audio_mime: isWav ? "audio/wav" : "audio/mp3",
+  };
+}
+
+/** Synthesize natural male speech audio on Cloudflare Workers AI for Web/Mobile PWA clients. */
+export async function synthesizeEdgeSpeech(
+  text: string,
+  env: Env
+): Promise<{ audio_b64: string; audio_mime: string }> {
+  const spoken = sanitizeForSpeech(text).slice(0, 1800);
+  if (!spoken || !env.AI) return { audio_b64: "", audio_mime: "" };
+
+  const speaker = (env.CF_TTS_SPEAKER || "zeus").trim() || "zeus";
+  for (const model of ["@cf/deepgram/aura-2-en", "@cf/deepgram/aura-1"] as const) {
+    try {
+      const out =
+        model === "@cf/deepgram/aura-2-en"
+          ? await env.AI.run("@cf/deepgram/aura-2-en", {
+              text: spoken,
+              speaker: speaker as "zeus",
+              encoding: "mp3",
+            })
+          : await env.AI.run("@cf/deepgram/aura-1", {
+              text: spoken,
+              speaker: (speaker === "zeus" ? "orpheus" : speaker) as "orpheus",
+              encoding: "mp3",
+            });
+      const parsed = await extractAudioBase64(out);
+      if (parsed.audio_b64) return parsed;
+    } catch (err) {
+      logJson("warn", "Edge TTS synthesis failed", {
+        model,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  return { audio_b64: "", audio_mime: "" };
 }
 
 export function wavStats(wav: Uint8Array): { rms: number; peak: number; durationSec: number } {

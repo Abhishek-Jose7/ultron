@@ -531,6 +531,7 @@ def create_app(settings: Optional[Settings] = None, *, enable_background: bool =
                                 "text": chunk.text,
                                 "engine": chunk.engine,
                                 "audio_b64": audio_b64,
+                                "audio_mime": "audio/wav" if audio_b64 else "",
                             }
                         )
                         seq += 1
@@ -606,6 +607,24 @@ def create_app(settings: Optional[Settings] = None, *, enable_background: bool =
                 elif mtype == "interrupt":
                     await _cancel_stream()
 
+                elif mtype == "transcribe_only":
+                    req_id = str(msg.get("req_id", ""))
+                    raw = base64.b64decode(msg.get("audio_b64", ""))
+                    stt_res = await hub.stt.transcribe(
+                        raw,
+                        sample_rate=int(msg.get("sample_rate", 16000)),
+                        is_raw_pcm=bool(msg.get("is_raw_pcm", True)),
+                        filename=str(msg.get("filename") or "dictation.wav"),
+                    )
+                    await websocket.send_json(
+                        {
+                            "type": "transcribe_result",
+                            "req_id": req_id,
+                            "text": stt_res["text"],
+                            "stt_engine": stt_res["engine"],
+                        }
+                    )
+
                 elif mtype in {"hud_state", "hud_rms", "hud_warning"}:
                     await hub.registry.broadcast(msg)
 
@@ -668,6 +687,7 @@ def create_app(settings: Optional[Settings] = None, *, enable_background: bool =
                             "engine": resp.engine,
                             "pending_confirmation": resp.pending_confirmation,
                             "audio_b64": base64.b64encode(wav).decode("ascii") if wav else "",
+                            "audio_mime": "audio/wav" if wav else "",
                         }
                     )
 

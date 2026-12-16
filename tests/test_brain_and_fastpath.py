@@ -382,3 +382,70 @@ async def test_youtube_autoplay_fastpath_and_natural_speech_chunking(tmp_path: P
     spoken = sanitize_for_speech("1. Gather pine cones\n2. Assemble the tree --- neatly")
     assert spoken == "Gather pine cones Assemble the tree neatly"
 
+
+@pytest.mark.asyncio
+async def test_antigravity_cross_window_dictation_and_type_in_window(tmp_path: Path):
+    brain, _, _, ws = await _make_brain(tmp_path, groq_key="", offline=True)
+
+    d1 = await brain.process_message(
+        "open antigravity and let me dictate a prompt",
+        source_device_id="win-desk",
+        session_id="dict1",
+    )
+    assert d1.engine == "fast-path"
+    assert ws.calls[-1] == ("start_dictation", {"target_window": "antigravity", "auto_enter": True})
+
+    d2 = await brain.process_message(
+        "navigate to antigravity and type what i dictate without enter",
+        source_device_id="win-desk",
+        session_id="dict1",
+    )
+    assert d2.engine == "fast-path"
+    assert ws.calls[-1] == ("start_dictation", {"target_window": "antigravity", "auto_enter": False})
+
+    d3 = await brain.process_message(
+        "dictate a prompt into notepad",
+        source_device_id="win-desk",
+        session_id="dict1",
+    )
+    assert d3.engine == "fast-path"
+    assert ws.calls[-1] == ("start_dictation", {"target_window": "notepad", "auto_enter": True})
+
+    t1 = await brain.process_message(
+        "open antigravity and type Fix the login timeout bug and press enter",
+        source_device_id="win-desk",
+        session_id="dict1",
+    )
+    assert t1.engine == "fast-path"
+    assert ws.calls[-1] == (
+        "desktop_action",
+        {
+            "action": "type_in_window",
+            "params": {
+                "target_window": "antigravity",
+                "target": "antigravity",
+                "text": "Fix the login timeout bug",
+                "op": "focus",
+                "press_enter": True,
+                "button": "left",
+                "clicks": 1,
+            },
+        },
+    )
+
+    t2 = await brain.process_message(
+        "tell antigravity to inspect the database schema",
+        source_device_id="win-desk",
+        session_id="dict1",
+    )
+    assert t2.engine == "fast-path"
+    assert ws.calls[-1][0] == "desktop_action"
+    assert ws.calls[-1][1]["action"] == "type_in_window"
+    assert ws.calls[-1][1]["params"]["target_window"] == "antigravity"
+    assert ws.calls[-1][1]["params"]["text"] == "inspect the database schema"
+    assert ws.calls[-1][1]["params"]["press_enter"] is True
+
+    o1 = await brain.process_message("open antigravity", source_device_id="win-desk", session_id="dict1")
+    assert o1.engine == "fast-path"
+    assert ws.calls[-1] == ("open_app", {"app_name": "antigravity"})
+

@@ -80,6 +80,26 @@ export async function verifySecretToken(provided: string, expected: string): Pro
   return crypto.subtle.timingSafeEqual(digestA, digestB);
 }
 
+/** Strip URLs, markdown symbols, dividers, and list ordinals before TTS synthesis. */
+export function sanitizeForSpeech(text: string): string {
+  let out = String(text || "");
+  if (!out.trim()) return "";
+  out = out.replace(/\[([^\]]+)\]\(https?:\/\/[^\)]+\)/g, "$1");
+  out = out.replace(/https?:\/\/\S+/g, (u) => {
+    try {
+      const host = new URL(u).hostname.replace(/^www\./, "");
+      return host || "the link";
+    } catch {
+      return "the link";
+    }
+  });
+  out = out.replace(/(?:^|\n|(?<=[.!?]\s))\s*\d{1,2}[.)]\s+(?=[A-Za-z])/g, " ");
+  out = out.replace(/[-=~_*`#>|•]{2,}/g, " ");
+  out = out.replace(/(?:^|\s)[-*•#>~|]+(?:\s|$)/g, " ");
+  out = out.replace(/[*_`#>~|]+/g, " ");
+  return out.replace(/\s+/g, " ").trim();
+}
+
 /** Split streaming reply text into natural sentence chunks without chopping numbered lists or clauses. */
 export function popSpeakableClauses(buffer: string): { clauses: string[]; remainder: string } {
   const clauses: string[] = [];

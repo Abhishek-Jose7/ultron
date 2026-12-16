@@ -64,6 +64,7 @@ async def control_device(
         "lock_system",
         "cancel_shutdown",
         "speak",
+        "start_dictation",
     }
     if action not in allowed_safe:
         return f"Action '{action}' must use device_destructive_action, browser_use, or desktop_use."
@@ -215,6 +216,7 @@ def register_device_tools(registry: ToolRegistry) -> None:
                             "lock_system",
                             "cancel_shutdown",
                             "speak",
+                            "start_dictation",
                         ],
                     },
                     "target_device": {
@@ -309,6 +311,7 @@ def register_device_tools(registry: ToolRegistry) -> None:
                             "read_screen",
                             "click_ui",
                             "type_text",
+                            "type_in_window",
                             "press_keys",
                             "scroll_ui",
                             "move_or_drag",

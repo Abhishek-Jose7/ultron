@@ -45,6 +45,10 @@ _WINDOW_ALIASES: Dict[str, str] = {
     "vscode": "visual studio code",
     "vs code": "visual studio code",
     "code": "visual studio code",
+    "antigravity": "antigravity",
+    "antigravity ide": "antigravity",
+    "cursor": "cursor",
+    "discord": "discord",
     "explorer": "explorer",
     "file explorer": "explorer",
 }
@@ -276,6 +280,14 @@ class DesktopController:
                 target_name=str(p.get("name", "") or p.get("target", "")),
                 press_enter=bool(p.get("press_enter", False) or p.get("submit", False)),
                 clear_first=bool(p.get("clear_first", False) or p.get("clear", False)),
+            )
+        if act == "type_in_window":
+            return self.type_in_window(
+                target_window=str(p.get("target_window", "") or p.get("target", "")),
+                text=str(p.get("text", "")),
+                press_enter=bool(p.get("press_enter", True) if "press_enter" in p else p.get("submit", True)),
+                clear_first=bool(p.get("clear_first", False) or p.get("clear", False)),
+                focus_input=bool(p.get("focus_input", True)),
             )
         if act in {"press_keys", "hotkey", "press_key"}:
             return self.press_keys(p.get("keys") or p.get("key") or "")
@@ -576,6 +588,144 @@ class DesktopController:
             time.sleep(0.08)
             pyautogui.press("enter")
         return {"message": f"Typed {len(text)} character(s){' and pressed Enter' if press_enter else ''}."}
+
+    def _ensure_editable_focus(self, hwnd: Optional[int] = None) -> None:
+        """Keep existing input focus if already in an editor/prompt box, else click the best prompt input."""
+        try:
+            import pyautogui
+            import uiautomation as auto
+            import win32gui
+            import win32process
+
+            target_hwnd = hwnd or win32gui.GetForegroundWindow()
+            if not target_hwnd:
+                return
+            _, target_pid = win32process.GetWindowThreadProcessId(target_hwnd)
+            w_left, w_top, w_right, w_bottom = win32gui.GetWindowRect(target_hwnd)
+            mid_y = (w_top + w_bottom) // 2
+
+            with auto.UIAutomationInitializerInThread():
+                try:
+                    focused = auto.GetFocusedControl()
+                    if focused is not None:
+                        ftype = getattr(focused, "ControlTypeName", "") or ""
+                        fpid = getattr(focused, "ProcessId", 0) or 0
+                        if fpid == target_pid and ftype in {"EditControl", "DocumentControl"}:
+                            return
+                except Exception:
+                    pass
+
+                root = auto.ControlFromHandle(target_hwnd)
+                if root is None:
+                    return
+                candidates: List[tuple[int, int, int]] = []
+                q: deque[tuple[Any, int]] = deque([(root, 0)])
+                visited = 0
+                deadline = time.monotonic() + 0.55
+                prompt_words = ("ask", "prompt", "message", "chat", "type", "command", "search", "instruct")
+                while q and visited < 320 and time.monotonic() < deadline:
+                    ctrl, depth = q.popleft()
+                    visited += 1
+                    ctype = getattr(ctrl, "ControlTypeName", "") or ""
+                    if ctype in {"EditControl", "DocumentControl"}:
+                        try:
+                            r = ctrl.BoundingRectangle
+                            if r and r.width() >= 90 and r.height() >= 20:
+                                cx = int((r.left + r.right) // 2)
+                                cy = int((r.top + r.bottom) // 2)
+                                if w_left <= cx <= w_right and w_top <= cy <= w_bottom:
+                                    cname = (getattr(ctrl, "Name", "") or "").lower()
+                                    score = 20 if ctype == "EditControl" else 5
+                                    if any(pw in cname for pw in prompt_words):
+                                        score += 50
+                                    if cy >= mid_y:
+                                        score += 15
+                                    candidates.append((score, cx, cy))
+                        except Exception:
+                            pass
+                    if depth < 8:
+                        try:
+                            for child in ctrl.GetChildren():
+                                q.append((child, depth + 1))
+                        except Exception:
+                            pass
+                if candidates:
+                    candidates.sort(key=lambda item: (item[0], item[2]), reverse=True)
+                    _, cx, cy = candidates[0]
+                    pyautogui.click(x=cx, y=cy)
+                    time.sleep(0.14)
+        except Exception as exc:
+            log.debug("Editable focus probe skipped: %s", exc)
+
+    def type_in_window(
+        self,
+        *,
+        target_window: str = "",
+        text: str = "",
+        press_enter: bool = True,
+        clear_first: bool = False,
+        focus_input: bool = True,
+    ) -> Dict[str, Any]:
+        """Bring target window to front, focus its input field if needed, paste dictated text, and optionally press Enter."""
+        import pyautogui
+        import pyperclip
+        import win32gui
+
+        payload = str(text or "").strip()
+        if not payload:
+            return {"message": "No text provided to type."}
+
+        hwnd = None
+        win_label = target_window.strip()
+        if win_label:
+            hwnd, title = find_window(win_label)
+            if not hwnd:
+                return {"message": f"No visible window matching '{win_label}' was found."}
+            bring_hwnd_to_front(hwnd)
+            time.sleep(0.24)
+            win_label = title[:60] or win_label
+        else:
+            hwnd = win32gui.GetForegroundWindow()
+            win_label = (win32gui.GetWindowText(hwnd) or "the active window")[:60] if hwnd else "the active window"
+
+        if focus_input:
+            self._ensure_editable_focus(hwnd)
+
+        if clear_first:
+            pyautogui.hotkey("ctrl", "a")
+            time.sleep(0.05)
+            pyautogui.press("backspace")
+
+        prev_clip = None
+        try:
+            prev_clip = pyperclip.paste()
+        except Exception:
+            prev_clip = None
+
+        try:
+            pyperclip.copy(payload)
+            pyautogui.hotkey("ctrl", "v")
+            time.sleep(0.1)
+        except Exception:
+            pyautogui.write(payload, interval=0.012)
+        finally:
+            if prev_clip is not None:
+                try:
+                    time.sleep(0.06)
+                    pyperclip.copy(prev_clip)
+                except Exception:
+                    pass
+
+        if press_enter:
+            time.sleep(0.1)
+            pyautogui.press("enter")
+
+        return {
+            "window": win_label,
+            "typed_chars": len(payload),
+            "entered": press_enter,
+            "message": f"Typed prompt into {win_label}{' and pressed Enter' if press_enter else ''}.",
+        }
 
     def press_keys(self, keys: Any) -> Dict[str, Any]:
         import pyautogui

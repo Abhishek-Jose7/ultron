@@ -175,12 +175,14 @@ class VoiceLoop:
         settings: Settings,
         on_utterance: Callable[[bytes], Awaitable[None]],
         *,
+        on_dictation: Optional[Callable[[bytes, str, bool], Awaitable[None]]] = None,
         on_barge_in: Optional[Callable[[], Awaitable[None]]] = None,
         on_hud_event: Optional[Callable[[dict[str, Any]], Awaitable[None]]] = None,
         call_mode: bool = False,
     ):
         self.settings = settings
         self.on_utterance = on_utterance
+        self.on_dictation = on_dictation
         self.on_barge_in = on_barge_in
         self.on_hud_event = on_hud_event
         self.call_mode = call_mode
@@ -189,6 +191,11 @@ class VoiceLoop:
         self._last_speak_end = 0.0
         self._followup_until = 0.0
         self._manual_trigger = threading.Event()
+        self._dictation_lock = threading.Lock()
+        self._dictation_pending: Optional[dict[str, Any]] = None
+        self._dictation_armed_at = 0.0
+        self._dictation_saw_tts = False
+        self._active_dictation: Optional[dict[str, Any]] = None
         self._frame_q: "queue.Queue[bytes]" = queue.Queue(maxsize=150)
         self._thread: Optional[threading.Thread] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -217,6 +224,15 @@ class VoiceLoop:
         """Manually trigger command capture (e.g. clicking the Arc Reactor HUD orb)."""
         self._followup_until = time.monotonic() + self.FOLLOWUP_WINDOW_SEC
         self._manual_trigger.set()
+
+    def start_dictation(self, target_window: str = "", auto_enter: bool = True) -> None:
+        """Arm dedicated prompt dictation capture (extended pauses, routes verbatim to target window)."""
+        with self._dictation_lock:
+            self._dictation_pending = {"target_window": target_window.strip(), "auto_enter": bool(auto_enter)}
+            self._dictation_armed_at = time.monotonic()
+            self._dictation_saw_tts = self._is_speaking or self.player.is_playing
+        self._followup_until = time.monotonic() + max(self.FOLLOWUP_WINDOW_SEC, 25.0)
+        self._emit_hud({"type": "hud_state", "state": "listening"})
 
     def end_followup(self) -> None:
         """Return immediately from conversation follow-up to wake-word standby."""
@@ -333,6 +349,10 @@ class VoiceLoop:
         record_frames = 0
         max_record_frames = int(15.0 * self.SAMPLE_RATE / self.FRAME_SAMPLES)
         silence_limit_frames = int(1.15 * self.SAMPLE_RATE / self.FRAME_SAMPLES)
+        wait_start_frames = int(3.5 * self.SAMPLE_RATE / self.FRAME_SAMPLES)
+        cur_max_frames = max_record_frames
+        cur_silence_frames = silence_limit_frames
+        cur_wait_frames = wait_start_frames
         zero_peak_frames = 0
         warned_muted = False
         was_followup = False
@@ -374,6 +394,9 @@ class VoiceLoop:
 
                 # Barge-in detection while speaking
                 if self._is_speaking:
+                    with self._dictation_lock:
+                        if self._dictation_pending is not None:
+                            self._dictation_saw_tts = True
                     pre_roll.clear()
                     if rms > max(1200.0, noise_rms * 5.0):
                         log.info("Barge-in detected (rms=%.0f) -> interrupting playback", rms)
@@ -385,6 +408,9 @@ class VoiceLoop:
                         heard_speech = True
                         silence_frames = 0
                         record_frames = 1
+                        cur_max_frames = max_record_frames
+                        cur_silence_frames = silence_limit_frames
+                        cur_wait_frames = wait_start_frames
                     continue
 
                 if (now_mono - self._last_speak_end) < 0.55:
@@ -404,18 +430,51 @@ class VoiceLoop:
                     include_preroll = False
                     manual_now = False
 
-                    if self._manual_trigger.is_set():
+                    pending_dict = None
+                    with self._dictation_lock:
+                        if self._dictation_pending is not None:
+                            if self._dictation_saw_tts or (now_mono - self._dictation_armed_at) >= 0.75:
+                                pending_dict = self._dictation_pending
+                                self._dictation_pending = None
+                                self._dictation_saw_tts = False
+
+                    if pending_dict is not None:
+                        self._active_dictation = pending_dict
+                        cur_silence_frames = int(2.3 * self.SAMPLE_RATE / self.FRAME_SAMPLES)
+                        cur_wait_frames = int(8.5 * self.SAMPLE_RATE / self.FRAME_SAMPLES)
+                        cur_max_frames = int(45.0 * self.SAMPLE_RATE / self.FRAME_SAMPLES)
+                        triggered = True
+                        include_preroll = True
+                        manual_now = True
+                        log.info(
+                            "Dictation capture started (target=%s, auto_enter=%s)",
+                            pending_dict.get("target_window") or "active",
+                            pending_dict.get("auto_enter"),
+                        )
+                    elif self._manual_trigger.is_set():
                         self._manual_trigger.clear()
+                        self._active_dictation = None
+                        cur_silence_frames = silence_limit_frames
+                        cur_wait_frames = wait_start_frames
+                        cur_max_frames = max_record_frames
                         triggered = True
                         include_preroll = False
                         manual_now = True
                     elif in_followup:
                         if rms > max(155.0, noise_rms * 2.4):
+                            self._active_dictation = None
+                            cur_silence_frames = silence_limit_frames
+                            cur_wait_frames = wait_start_frames
+                            cur_max_frames = max_record_frames
                             triggered = True
                             include_preroll = True
                     elif self._oww_model is not None:
                         scores = self._oww_model.predict(raw_i16)
                         if any(v >= 0.45 for v in scores.values()):
+                            self._active_dictation = None
+                            cur_silence_frames = silence_limit_frames
+                            cur_wait_frames = wait_start_frames
+                            cur_max_frames = max_record_frames
                             triggered = True
                             include_preroll = True
                             self._oww_model.reset()
@@ -426,16 +485,28 @@ class VoiceLoop:
                             res = json.loads(self._vosk_wake_rec.Result())
                             txt = (res.get("text") or "").lower()
                             if any(w in txt for w in wake_hits):
+                                self._active_dictation = None
+                                cur_silence_frames = silence_limit_frames
+                                cur_wait_frames = wait_start_frames
+                                cur_max_frames = max_record_frames
                                 triggered = True
                                 include_preroll = True
                         else:
                             part = json.loads(self._vosk_wake_rec.PartialResult()).get("partial", "").lower()
                             if any(w in part for w in wake_hits):
+                                self._active_dictation = None
+                                cur_silence_frames = silence_limit_frames
+                                cur_wait_frames = wait_start_frames
+                                cur_max_frames = max_record_frames
                                 triggered = True
                                 include_preroll = True
                                 self._vosk_wake_rec.Reset()
                     else:
                         if rms > max(175.0, noise_rms * 2.5):
+                            self._active_dictation = None
+                            cur_silence_frames = silence_limit_frames
+                            cur_wait_frames = wait_start_frames
+                            cur_max_frames = max_record_frames
                             triggered = True
                             include_preroll = True
 
@@ -466,15 +537,17 @@ class VoiceLoop:
                     else:
                         silence_frames += 1
 
-                    done_by_silence = heard_speech and silence_frames >= silence_limit_frames
-                    done_by_timeout = (
-                        not heard_speech and record_frames >= int(3.5 * self.SAMPLE_RATE / self.FRAME_SAMPLES)
-                    ) or (record_frames >= max_record_frames)
+                    done_by_silence = heard_speech and silence_frames >= cur_silence_frames
+                    done_by_timeout = (not heard_speech and record_frames >= cur_wait_frames) or (
+                        record_frames >= cur_max_frames
+                    )
 
                     if done_by_silence or done_by_timeout:
                         pcm = b"".join(speech_buf)
                         state = "IDLE"
                         speech_buf = []
+                        dict_meta = self._active_dictation
+                        self._active_dictation = None
                         if self._vosk_wake_rec is not None:
                             self._vosk_wake_rec.Reset()
                         pcm_samples = np.frombuffer(pcm, dtype=np.int16)
@@ -482,8 +555,20 @@ class VoiceLoop:
                         has_real_voice = heard_speech and active_speech_frames >= 2 and pcm_peak >= 380 and max_speech_rms >= 150.0
                         if has_real_voice and len(pcm) >= 6400 and self._loop is not None:
                             self._emit_hud({"type": "hud_state", "state": "thinking"})
-                            asyncio.run_coroutine_threadsafe(self.on_utterance(pcm), self._loop)
+                            if dict_meta is not None and self.on_dictation is not None:
+                                asyncio.run_coroutine_threadsafe(
+                                    self.on_dictation(
+                                        pcm,
+                                        str(dict_meta.get("target_window", "")),
+                                        bool(dict_meta.get("auto_enter", True)),
+                                    ),
+                                    self._loop,
+                                )
+                            else:
+                                asyncio.run_coroutine_threadsafe(self.on_utterance(pcm), self._loop)
                         else:
+                            if dict_meta is not None:
+                                self._emit_hud({"type": "hud_warning", "message": "No dictation heard."})
                             log.debug(
                                 "Dropped silent/ambient trigger (frames=%d, peak=%d, max_rms=%.0f)",
                                 active_speech_frames,

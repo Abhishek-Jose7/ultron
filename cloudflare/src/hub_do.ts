@@ -3,7 +3,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 import { EdgeBrain, parseRelativeDueIso } from "./brain";
-import { decodeBase64Bytes, transcribeEdgeAudio } from "./llm";
+import { decodeBase64Bytes, synthesizeEdgeSpeech, transcribeEdgeAudio } from "./llm";
 import { EdgeMemoryStore } from "./memory";
 import { ChatResponse, DeviceInfo, logJson, popSpeakableClauses } from "./types";
 
@@ -19,6 +19,22 @@ export class UltronHubDO extends DurableObject<Env> {
   private memory: EdgeMemoryStore;
   private brain: EdgeBrain;
   private pendingRpcs = new Map<string, PendingRpc>();
+  private wsTurnAborts = new WeakMap<WebSocket, AbortController>();
+
+  private beginWsTurn(ws: WebSocket): AbortController {
+    this.cancelWsTurn(ws);
+    const ctrl = new AbortController();
+    this.wsTurnAborts.set(ws, ctrl);
+    return ctrl;
+  }
+
+  private cancelWsTurn(ws: WebSocket): void {
+    const prev = this.wsTurnAborts.get(ws);
+    if (prev) {
+      prev.abort();
+      this.wsTurnAborts.delete(ws);
+    }
+  }
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -125,29 +141,54 @@ export class UltronHubDO extends DurableObject<Env> {
     }
 
     if (mtype === "interrupt") {
+      this.cancelWsTurn(ws);
       ws.send(JSON.stringify({ type: "interrupted" }));
+      return;
+    }
+
+    if (mtype === "transcribe_only") {
+      const reqId = String(msg.req_id || "");
+      const audioBytes = decodeBase64Bytes(String(msg.audio_b64 || ""));
+      const stt = await transcribeEdgeAudio(audioBytes, this.env, {
+        isRawPcm: msg.is_raw_pcm !== false,
+        sampleRate: Number(msg.sample_rate || 16000),
+        filename: String(msg.filename || "dictation.wav"),
+      });
+      ws.send(
+        JSON.stringify({
+          type: "transcribe_result",
+          req_id: reqId,
+          text: stt.text,
+          stt_engine: stt.engine,
+        })
+      );
       return;
     }
 
     if (mtype === "chat_stream") {
       const turnId = String(msg.turn_id || `t-${crypto.randomUUID().slice(0, 6)}`);
+      const ctrl = this.beginWsTurn(ws);
       const resp = await this.brain.processMessage(String(msg.message || ""), {
         sourceDeviceId: attached.device_id,
         sessionId: String(msg.session_id || "default"),
         channel: "ws",
       });
-      this.emitStreamReply(ws, turnId, resp);
+      if (ctrl.signal.aborted) return;
+      const wantAudio = msg.want_audio !== false && attached.kind === "ui" && attached.location !== "hud";
+      await this.emitStreamReply(ws, turnId, resp, { wantAudio, signal: ctrl.signal });
       return;
     }
 
     if (mtype === "voice_stream") {
       const turnId = String(msg.turn_id || `t-${crypto.randomUUID().slice(0, 6)}`);
+      const ctrl = this.beginWsTurn(ws);
       const audioBytes = decodeBase64Bytes(String(msg.audio_b64 || ""));
       const stt = await transcribeEdgeAudio(audioBytes, this.env, {
         isRawPcm: msg.is_raw_pcm !== false,
         sampleRate: Number(msg.sample_rate || 16000),
         filename: String(msg.filename || "stream.wav"),
       });
+      if (ctrl.signal.aborted) return;
       ws.send(
         JSON.stringify({
           type: "transcript",
@@ -175,11 +216,14 @@ export class UltronHubDO extends DurableObject<Env> {
         sessionId: String(msg.session_id || "voice"),
         channel: "call",
       });
-      this.emitStreamReply(ws, turnId, resp);
+      if (ctrl.signal.aborted) return;
+      const wantAudio = msg.want_audio !== false && attached.kind === "ui" && attached.location !== "hud";
+      await this.emitStreamReply(ws, turnId, resp, { wantAudio, signal: ctrl.signal });
     }
   }
 
   override async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
+    this.cancelWsTurn(ws);
     try {
       ws.close(code, reason);
     } catch {
@@ -188,6 +232,7 @@ export class UltronHubDO extends DurableObject<Env> {
   }
 
   override async webSocketError(ws: WebSocket, error: unknown): Promise<void> {
+    this.cancelWsTurn(ws);
     logJson("warn", "WebSocket error", { error: error instanceof Error ? error.message : String(error) });
     try {
       ws.close(1011, "WebSocket error");
@@ -196,7 +241,12 @@ export class UltronHubDO extends DurableObject<Env> {
     }
   }
 
-  private emitStreamReply(ws: WebSocket, turnId: string, resp: ChatResponse): void {
+  private async emitStreamReply(
+    ws: WebSocket,
+    turnId: string,
+    resp: ChatResponse,
+    opts: { wantAudio?: boolean; signal?: AbortSignal } = {}
+  ): Promise<void> {
     const { clauses, remainder } = popSpeakableClauses(resp.text || "");
     const rawSentences = [...clauses];
     if (remainder.trim()) rawSentences.push(remainder.trim());
@@ -217,7 +267,17 @@ export class UltronHubDO extends DurableObject<Env> {
     if (current) parts.push(current);
     if (!parts.length && resp.text) parts.push(resp.text);
 
-    parts.forEach((clause, seq) => {
+    for (let seq = 0; seq < parts.length; seq++) {
+      if (opts.signal?.aborted) return;
+      const clause = parts[seq];
+      let audio_b64 = "";
+      let audio_mime = "";
+      if (opts.wantAudio && clause.trim()) {
+        const tts = await synthesizeEdgeSpeech(clause, this.env);
+        if (opts.signal?.aborted) return;
+        audio_b64 = tts.audio_b64;
+        audio_mime = tts.audio_mime;
+      }
       ws.send(
         JSON.stringify({
           type: "tts_chunk",
@@ -225,10 +285,12 @@ export class UltronHubDO extends DurableObject<Env> {
           seq,
           text: clause,
           engine: resp.engine,
-          audio_b64: "",
+          audio_b64,
+          audio_mime,
         })
       );
-    });
+    }
+    if (opts.signal?.aborted) return;
     ws.send(
       JSON.stringify({
         type: "turn_done",
@@ -434,13 +496,19 @@ export class UltronHubDO extends DurableObject<Env> {
     device_id?: string;
     session_id?: string;
     channel?: string;
-  }): Promise<ChatResponse & { audio_b64: string }> {
+    want_audio?: boolean;
+  }): Promise<ChatResponse & { audio_b64: string; audio_mime: string }> {
     const resp = await this.brain.processMessage(req.message, {
       sourceDeviceId: req.device_id || "web-ui",
       sessionId: req.session_id || "default",
       channel: req.channel || "web",
     });
-    return { ...resp, audio_b64: "" };
+    const tts = req.want_audio ? await synthesizeEdgeSpeech(resp.text, this.env) : { audio_b64: "", audio_mime: "" };
+    return { ...resp, audio_b64: tts.audio_b64, audio_mime: tts.audio_mime };
+  }
+
+  async rpcTts(text: string): Promise<{ audio_b64: string; audio_mime: string }> {
+    return synthesizeEdgeSpeech(text, this.env);
   }
 
   async rpcConfirm(req: {
@@ -460,7 +528,7 @@ export class UltronHubDO extends DurableObject<Env> {
 
   async rpcVoiceUpload(
     audioBytes: Uint8Array,
-    opts: { deviceId?: string; sessionId?: string; filename?: string }
+    opts: { deviceId?: string; sessionId?: string; filename?: string; wantAudio?: boolean }
   ): Promise<Record<string, unknown>> {
     const stt = await transcribeEdgeAudio(audioBytes, this.env, { filename: opts.filename || "recording.wav" });
     if (!stt.text) {
@@ -470,6 +538,7 @@ export class UltronHubDO extends DurableObject<Env> {
         text: "I couldn't hear any speech in that recording.",
         engine: "stt",
         audio_b64: "",
+        audio_mime: "",
       };
     }
     const resp = await this.brain.processMessage(stt.text, {
@@ -477,7 +546,14 @@ export class UltronHubDO extends DurableObject<Env> {
       sessionId: opts.sessionId || "default",
       channel: "voice",
     });
-    return { transcript: stt.text, stt_engine: stt.engine, ...resp, audio_b64: "" };
+    const tts = opts.wantAudio ? await synthesizeEdgeSpeech(resp.text, this.env) : { audio_b64: "", audio_mime: "" };
+    return {
+      transcript: stt.text,
+      stt_engine: stt.engine,
+      ...resp,
+      audio_b64: tts.audio_b64,
+      audio_mime: tts.audio_mime,
+    };
   }
 
   async rpcGetCalendar(): Promise<{ events: Array<Record<string, unknown>> }> {

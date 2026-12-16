@@ -107,8 +107,13 @@ export default {
           device_id?: string;
           session_id?: string;
           channel?: string;
+          want_audio?: boolean;
         }>();
         return Response.json(await stub.rpcChat(body));
+      }
+      if (path === "/api/tts" && method === "POST") {
+        const body = await request.json<{ text: string }>();
+        return Response.json(await stub.rpcTts(String(body.text || "")));
       }
       if (path === "/api/hermes/inbound" && method === "POST") {
         const body = await request.json<{
@@ -147,6 +152,7 @@ export default {
             deviceId: String(form.get("device_id") || "web-ui"),
             sessionId: String(form.get("session_id") || "default"),
             filename: file.name || "recording.wav",
+            wantAudio: String(form.get("want_audio") || "false") === "true",
           })
         );
       }

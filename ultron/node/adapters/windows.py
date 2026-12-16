@@ -34,6 +34,19 @@ _WIN_APPS: Dict[str, List[str]] = {
         r"%LocalAppData%\Programs\Microsoft VS Code\Code.exe",
         r"C:\Program Files\Microsoft VS Code\Code.exe",
     ],
+    "antigravity": [
+        r"%LocalAppData%\Programs\Antigravity IDE\Antigravity IDE.exe",
+        r"%LocalAppData%\Programs\Antigravity\Antigravity.exe",
+        r"C:\Program Files\Antigravity IDE\Antigravity IDE.exe",
+        r"C:\Program Files\Antigravity\Antigravity.exe",
+    ],
+    "cursor": [
+        r"%LocalAppData%\Programs\cursor\Cursor.exe",
+        r"C:\Program Files\Cursor\Cursor.exe",
+    ],
+    "discord": [
+        r"%LocalAppData%\Discord\Update.exe",
+    ],
     "winword": [
         r"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE",
         r"C:\Program Files (x86)\Microsoft Office\root\Office16\WINWORD.EXE",
@@ -155,7 +168,49 @@ class WindowsAdapter(PlatformAdapter):
         return self._get_browser().dispatch(action, params)
 
     def desktop_action(self, action: str, params: Dict[str, Any]) -> Dict[str, Any]:
-        return self._get_desktop().dispatch(action, params)
+        act = (action or "").strip().lower()
+        p = dict(params or {})
+        if act == "type_in_window":
+            target = str(p.get("target_window", "") or p.get("target", "")).strip()
+            if target:
+                self.ensure_window_open(target)
+        return self._get_desktop().dispatch(action, p)
+
+    def ensure_window_open(self, target: str, wait_sec: float = 4.0) -> str:
+        """Bring an existing window or browser tab matching target to front, or launch it cleanly."""
+        import time
+
+        from ultron.node.desktop import bring_hwnd_to_front, find_window
+
+        q = (target or "").strip()
+        if not q:
+            return ""
+        hwnd, title = find_window(q)
+        if hwnd:
+            bring_hwnd_to_front(hwnd)
+            return f"Switched to {title[:60]}."
+
+        key = q.lower()
+        alias_map = {"antigravity ide": "antigravity", "vs code": "code", "vscode": "code", "visual studio code": "code"}
+        app_key = alias_map.get(key, key)
+        if app_key in _WIN_APPS:
+            launch_msg = self.open_app(app_key)
+            deadline = time.monotonic() + max(0.5, wait_sec)
+            while time.monotonic() < deadline:
+                time.sleep(0.25)
+                hwnd, title = find_window(q)
+                if hwnd:
+                    bring_hwnd_to_front(hwnd)
+                    return f"Opened {title[:60]}."
+            return launch_msg
+
+        # Try switching to an open browser tab (e.g. ChatGPT / Claude / Gmail) if no top-level window matched
+        use_pw, existing_hwnd = self._should_use_playwright()
+        if existing_hwnd:
+            ok, label = self._get_desktop()._native_switch_tab(existing_hwnd, query=key)
+            if ok:
+                return f"Switched to {label[:50]}."
+        return self.focus_window(q)
 
     def shutdown(self) -> None:
         if self._browser is not None:
@@ -219,10 +274,16 @@ class WindowsAdapter(PlatformAdapter):
         return "Volume muted." if mute else "Volume unmuted."
 
     def open_app(self, app_name: str) -> str:
-        key = app_name.strip().lower()
-        if key in {"chrome", "edge"} and self.managed_browser:
-            from ultron.node.desktop import bring_hwnd_to_front, find_window
+        from ultron.node.desktop import bring_hwnd_to_front, find_window
 
+        raw_name = app_name.strip()
+        key = raw_name.lower()
+        if key in {"antigravity ide", "antigravity"}:
+            key = "antigravity"
+        elif key in {"vs code", "vscode", "visual studio code"}:
+            key = "code"
+
+        if key in {"chrome", "edge"} and self.managed_browser:
             hwnd, title = find_window("chrome" if key == "chrome" else "msedge")
             if hwnd:
                 bring_hwnd_to_front(hwnd)
@@ -232,6 +293,13 @@ class WindowsAdapter(PlatformAdapter):
                 return f"Launched {app_name}."
             except Exception:
                 pass
+
+        hwnd, title = find_window(raw_name)
+        if not hwnd and key != raw_name.lower():
+            hwnd, title = find_window(key)
+        if hwnd:
+            bring_hwnd_to_front(hwnd)
+            return f"Switched to {title[:60]}."
 
         candidates = _WIN_APPS.get(key)
         if not candidates:

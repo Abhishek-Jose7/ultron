@@ -46,6 +46,10 @@ _APP_MAP = {
     "vscode": "code",
     "vs code": "code",
     "visual studio code": "code",
+    "antigravity": "antigravity",
+    "antigravity ide": "antigravity",
+    "cursor": "cursor",
+    "discord": "discord",
 }
 
 _SITE_MAP = {
@@ -489,6 +493,83 @@ class HybridBrain:
                     ctx,
                 )
 
+        # Cross-window dictation & prompt automation (e.g. "open antigravity and let me dictate a prompt")
+        auto_enter = not bool(re.search(r"\b(?:without|no|don'?t\s+press)\s+enter\b", low))
+        m_dict_win = re.fullmatch(
+            r"(?:please\s+)?(?:open|switch\s+to|go\s+to|navigate\s+to|focus)\s+(?:the\s+)?(.+?)(?:\s+(?:window|app))?\s+and\s+(?:let\s+me\s+dictate(?:\s+(?:a\s+)?prompt)?|listen\s+(?:to|for)\s+(?:my\s+)?(?:prompt|dictation|what\s+i\s+say)|wait\s+for\s+(?:my\s+)?(?:prompt|dictation)|type\s+what\s+i\s+(?:say|dictate)|dictate(?:\s+(?:a\s+)?prompt)?).*",
+            low,
+        )
+        if m_dict_win:
+            return await self._invoke_with_confirm(
+                "control_device",
+                {
+                    "action": "start_dictation",
+                    "params": {"target_window": m_dict_win.group(1).strip(), "auto_enter": auto_enter},
+                },
+                ctx,
+            )
+
+        m_dict_here = re.fullmatch(
+            r"(?:please\s+)?(?:dictate(?:\s+(?:a\s+)?prompt)?|type\s+what\s+i\s+(?:say|dictate)|listen\s+and\s+type|start\s+dictation)(?:\s+(?:into|in|to|for)\s+(?:the\s+)?(.+?)(?:\s+(?:window|app))?)?(?:\s+(?:and\s+(?:press\s+enter|hit\s+enter|enter|submit|send)|without\s+enter|don'?t\s+press\s+enter|by\s+itself).*)?",
+            low,
+        )
+        if m_dict_here:
+            target_win = (m_dict_here.group(1) or "").strip()
+            target_win = re.sub(r"\s+(?:and|without|don'?t|by)\b.*$", "", target_win).strip()
+            return await self._invoke_with_confirm(
+                "control_device",
+                {
+                    "action": "start_dictation",
+                    "params": {"target_window": target_win, "auto_enter": auto_enter},
+                },
+                ctx,
+            )
+
+        m_tell = re.fullmatch(
+            r"(?:please\s+)?tell\s+(antigravity(?:\s+ide)?|cursor|vs\s?code|visual\s+studio\s+code|notepad|claude|chatgpt|terminal)\s+to\s+(.+)",
+            low,
+        )
+        if m_tell:
+            raw_m_tell = re.search(
+                r"\btell\s+(?:antigravity(?:\s+ide)?|cursor|vs\s?code|visual\s+studio\s+code|notepad|claude|chatgpt|terminal)\s+to\s+(.+)$",
+                text,
+                re.IGNORECASE,
+            )
+            payload_txt = (raw_m_tell.group(1) if raw_m_tell else m_tell.group(2)).strip()
+            payload_txt = re.sub(r"(?i)\s+(?:without\s+enter|and\s+(?:press|hit)\s+enter)$", "", payload_txt).strip()
+            if payload_txt:
+                return await self._invoke_with_confirm(
+                    "desktop_use",
+                    {
+                        "action": "type_in_window",
+                        "target_window": m_tell.group(1).strip(),
+                        "text": payload_txt,
+                        "press_enter": auto_enter,
+                    },
+                    ctx,
+                )
+
+        m_type_win = re.fullmatch(
+            r"(?:please\s+)?(?:open|switch\s+to|go\s+to|navigate\s+to|focus)\s+(?:the\s+)?(.+?)(?:\s+(?:window|app))?\s+and\s+(?:type|write|enter)(?:\s+in)?\s+(.+?)(?:\s+and\s+(?:press\s+enter|hit\s+enter|enter|submit|send)|\s+without\s+enter)?",
+            low,
+        )
+        if m_type_win and m_type_win.group(1).strip() not in {"yt", "youtube"}:
+            target_win = m_type_win.group(1).strip()
+            raw_type = re.search(r"\s+and\s+(?:type|write|enter)(?:\s+in)?\s+(.+)$", text, re.IGNORECASE)
+            payload_txt = (raw_type.group(1) if raw_type else m_type_win.group(2)).strip()
+            payload_txt = re.sub(r"(?i)(?:\s+and\s+(?:press\s+enter|hit\s+enter|enter|submit|send)|\s+without\s+enter)+$", "", payload_txt).strip()
+            if payload_txt:
+                return await self._invoke_with_confirm(
+                    "desktop_use",
+                    {
+                        "action": "type_in_window",
+                        "target_window": target_win,
+                        "text": payload_txt,
+                        "press_enter": auto_enter,
+                    },
+                    ctx,
+                )
+
         # Focus / navigate to an open window or tab
         m_focus = re.fullmatch(r"(?:navigate|switch|go|focus)\s+(?:to\s+)?(?:the\s+)?(.+?)(?:\s+(?:window|app|tab))?", low)
         if m_focus:
@@ -575,7 +656,7 @@ class HybridBrain:
             "1. Speak in the natural, relaxed, eloquently witty voice of James Spader's Ultron — warm conversational flow with clear phrasing and comma/period pauses, never clipped, mechanical, or robotic.\n"
             "2. Write strictly for the ear: NEVER use numbered lists (1., 2.), bullet points, markdown asterisks, bolding, tables, horizontal dividers (---), emojis, or raw https:// URLs. Explain even multi-step answers in smooth, natural sentences.\n"
             "3. Call tools for real actions (browser_use, desktop_use, control_device, web_search, calendar, reminders, memory, email, coding). To play a YouTube video, use control_device search_in_tab with autoplay=true or browser_use in one clean flow.\n"
-            "4. Operate open Chrome/Edge or Playwright browsers via browser_use, and Windows apps, OCR text, or Virtual Desktops via desktop_use.\n"
+            "4. Operate open Chrome/Edge or Playwright browsers via browser_use, and Windows apps, OCR text, prompt entry (desktop_use type_in_window / control_device start_dictation), or Virtual Desktops via desktop_use.\n"
             "5. Never fabricate tool results or device state, and uphold required safety confirmation gates.\n"
             "6. If an action is genuinely impossible after trying tools, explain the snag naturally in one concise sentence."
         )

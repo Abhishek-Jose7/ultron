@@ -68,6 +68,7 @@
 		"OPENROUTER_MODEL": "meta-llama/llama-3.3-70b-instruct:free",
 		"CF_AI_MODEL": "@cf/meta/llama-3.1-8b-instruct",
 		"CF_EMBED_MODEL": "@cf/baai/bge-small-en-v1.5",
+		"CF_TTS_SPEAKER": "zeus",
 		"WAKE_WORD": "ultron",
 		"HUB_ROOM": "primary"
 	}
