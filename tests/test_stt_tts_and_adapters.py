@@ -312,3 +312,30 @@ def test_win32_window_shape_clips_centered_circle_for_non_square_hwnd():
         # Window size (293, 259) -> centered circle d=251 inside box (21, 4, 272, 255)
         m_ellipse.assert_called_once_with(21, 4, 272, 255)
 
+
+def test_widget_single_instance_control_and_local_listen(tmp_path: Path):
+    import time
+    from unittest.mock import MagicMock
+
+    from ultron.widget.hud import WidgetBridge, _start_control_server, try_activate_existing_instance
+
+    listened = []
+    bridge = WidgetBridge("https://example.workers.dev", "tok", on_listen=lambda: listened.append(True) or True)
+    assert bridge.trigger_node_listen() == {"ok": True, "local": True}
+    assert listened == [True]
+
+    fake_win = MagicMock()
+    fake_win.native = None
+    bridge.attach(fake_win)
+    port_file = tmp_path / "widget_ctrl.port"
+    srv, stop_ev = _start_control_server(bridge, port_file)
+    try:
+        assert try_activate_existing_instance(port_file, command="ACTIVATE") is True
+        time.sleep(0.05)
+        fake_win.show.assert_called()
+        assert len(listened) >= 2
+    finally:
+        stop_ev.set()
+        if srv is not None:
+            srv.close()
+

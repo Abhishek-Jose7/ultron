@@ -56,6 +56,7 @@ ultron-node = "ultron.cli:main_node"
 ultron-cli = "ultron.cli:main_chat"
 ultron-mcp = "ultron.mcp.server:main"
 ultron-widget = "ultron.cli:main_widget"
+ultron-shortcuts = "ultron.cli:main_shortcuts"
 
 [build-system]
 requires = ["hatchling"]

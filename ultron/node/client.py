@@ -43,8 +43,15 @@ class DeviceNodeClient:
         )
         self.local_tts = HybridTTS(settings)
         self._ws = None
+        self._loop = None
         self._running = False
         self.voice_loop: Optional[VoiceLoop] = None
+
+    def trigger_listen_now(self) -> bool:
+        if self.voice_loop:
+            self.voice_loop.trigger_manual_listen()
+            return True
+        return False
 
     async def _speak_locally(self, text: str, audio_b64: str = "") -> None:
         wav: Optional[bytes] = base64.b64decode(audio_b64) if audio_b64 else await self.local_tts.synthesize_wav(text)
@@ -96,6 +103,7 @@ class DeviceNodeClient:
     async def run(self) -> None:
         self._running = True
         loop = asyncio.get_running_loop()
+        self._loop = loop
         if self.enable_voice:
             self.voice_loop = VoiceLoop(
                 self.settings,
@@ -218,6 +226,13 @@ class DeviceNodeClient:
 
     def stop(self) -> None:
         self._running = False
+        ws = self._ws
+        loop = self._loop
+        if ws is not None and loop is not None and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(lambda: asyncio.create_task(ws.close()))
+            except Exception:
+                pass
         if self.voice_loop:
             self.voice_loop.stop()
         try:

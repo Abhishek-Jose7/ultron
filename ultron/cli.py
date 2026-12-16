@@ -1,11 +1,13 @@
-"""CLI entry points: `ultron`, `ultron-hub`, `ultron-node`, `ultron-widget`, `ultron-cli`."""
+"""CLI entry points: `ultron`, `ultron-hub`, `ultron-node`, `ultron-widget`, `ultron-cli`, `ultron-shortcuts`."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sys
 import threading
+from pathlib import Path
 
 import httpx
 import uvicorn
@@ -56,17 +58,85 @@ async def _serve_hub_and_node(
 
 
 def main_all() -> None:
-    parser = argparse.ArgumentParser(description="Run ULTRON Hub + local Voice/OS node + Floating Stark HUD Widget.")
+    parser = argparse.ArgumentParser(
+        description="Run ULTRON Edge/Local Node + Floating Crimson Orb & Windows Taskbar Tray."
+    )
+    parser.add_argument("--local", action="store_true", help="Force local FastAPI Hub instead of ULTRON_HUB_URL.")
     parser.add_argument("--no-voice", action="store_true", help="Disable local microphone capture.")
     parser.add_argument("--call", action="store_true", help="Continuous hands-free call mode without wake word.")
     parser.add_argument("--no-widget", action="store_true", help="Run headless without launching the floating desktop HUD.")
-    parser.add_argument("--hud", action="store_true", help="Start desktop widget expanded into full Stark HUD panel (default: pure circular Orb).")
+    parser.add_argument(
+        "--hud",
+        action="store_true",
+        help="Start expanded into full ULTRON HUD panel (default: pure circular Orb).",
+    )
+    parser.add_argument(
+        "--tray",
+        action="store_true",
+        help="Start silently minimized in the Windows Taskbar Tray (click tray icon to activate).",
+    )
     args = parser.parse_args()
 
     settings = get_settings()
     setup_logging(settings.logs_dir, level=settings.log_level, debug=settings.debug)
+    port_file = settings.data_dir / "widget_ctrl.port"
 
     use_widget = settings.show_widget and not args.no_widget
+    if use_widget:
+        from ultron.widget.hud import try_activate_existing_instance
+
+        if args.tray:
+            if port_file.exists():
+                try:
+                    import socket
+
+                    p = int(port_file.read_text(encoding="utf-8").strip())
+                    with socket.create_connection(("127.0.0.1", p), timeout=0.4):
+                        return
+                except Exception:
+                    pass
+        elif try_activate_existing_instance(port_file, command="SHOW_HUD" if args.hud else "ACTIVATE"):
+            return
+
+    use_edge = bool(settings.ultron_hub_url.strip()) and not args.local
+    if use_edge:
+        node = DeviceNodeClient(
+            settings,
+            hub_ws_url=settings.resolved_hub_ws_url,
+            enable_voice=not args.no_voice,
+            call_mode=args.call,
+        )
+        if not use_widget:
+            try:
+                asyncio.run(node.run())
+            except KeyboardInterrupt:
+                pass
+            return
+
+        bg_thread = threading.Thread(
+            target=lambda: asyncio.run(node.run()),
+            name="ultron-edge-node-runtime",
+            daemon=True,
+        )
+        bg_thread.start()
+
+        from ultron.widget.hud import launch_widget
+
+        try:
+            launch_widget(
+                settings.resolved_hub_http_url,
+                settings.ultron_auth_token,
+                start_mode="hud" if args.hud else "orb",
+                start_hidden=args.tray,
+                control_port_file=port_file,
+                on_listen=node.trigger_listen_now,
+                on_closed=node.stop,
+            )
+        except KeyboardInterrupt:
+            node.stop()
+        bg_thread.join(timeout=3.0)
+        return
+
     if not use_widget:
         try:
             asyncio.run(_serve_hub_and_node(settings, no_voice=args.no_voice, call_mode=args.call))
@@ -98,6 +168,8 @@ def main_all() -> None:
             hub_url,
             settings.ultron_auth_token,
             start_mode="hud" if args.hud else "orb",
+            start_hidden=args.tray,
+            control_port_file=port_file,
             on_closed=_shutdown,
         )
     except KeyboardInterrupt:
@@ -106,9 +178,10 @@ def main_all() -> None:
 
 
 def main_widget() -> None:
-    parser = argparse.ArgumentParser(description="Launch the floating Tony Stark HUD Widget connected to a Hub.")
+    parser = argparse.ArgumentParser(description="Launch the floating ULTRON HUD Widget connected to a Hub.")
     parser.add_argument("--hub", default="", help="Hub HTTP URL e.g. http://127.0.0.1:8765")
-    parser.add_argument("--hud", action="store_true", help="Start expanded as full Stark HUD panel (default: pure circular Orb).")
+    parser.add_argument("--hud", action="store_true", help="Start expanded as full ULTRON HUD panel (default: pure circular Orb).")
+    parser.add_argument("--tray", action="store_true", help="Start hidden in Windows Taskbar Tray.")
     args = parser.parse_args()
 
     settings = get_settings()
@@ -117,7 +190,13 @@ def main_widget() -> None:
 
     from ultron.widget.hud import launch_widget
 
-    launch_widget(hub_url, settings.ultron_auth_token, start_mode="hud" if args.hud else "orb")
+    launch_widget(
+        hub_url,
+        settings.ultron_auth_token,
+        start_mode="hud" if args.hud else "orb",
+        start_hidden=args.tray,
+        control_port_file=settings.data_dir / "widget_ctrl.port",
+    )
 
 
 def main_hub() -> None:
@@ -190,3 +269,56 @@ def main_chat() -> None:
                     print(f"ultron> {c.json().get('text')}")
             except Exception as exc:
                 print(f"error: {exc} (is `ultron` or `ultron-hub` running?)", file=sys.stderr)
+
+
+def main_shortcuts() -> None:
+    """Create Windows Start Menu, Desktop, and optional Startup Tray shortcuts for 1-click ULTRON activation."""
+    if sys.platform != "win32":
+        print("Windows shortcuts are only supported on win32.", file=sys.stderr)
+        sys.exit(1)
+
+    parser = argparse.ArgumentParser(description="Install Windows shortcuts and optional Startup Tray entry for ULTRON.")
+    parser.add_argument("--startup", action="store_true", help="Install silent ULTRON Tray auto-start at Windows login.")
+    parser.add_argument("--remove-startup", action="store_true", help="Remove ULTRON Tray auto-start from Startup.")
+    args = parser.parse_args()
+
+    import win32com.client
+
+    settings = get_settings()
+    root = settings.base_dir
+    pyw = Path(sys.executable).parent / "pythonw.exe"
+    target = str(pyw if pyw.exists() else Path(sys.executable))
+    ico = root / "ultron" / "web" / "ultron.ico"
+    shell = win32com.client.Dispatch("WScript.Shell")
+
+    def _write_lnk(lnk_path: Path, cmd_args: str, desc: str) -> None:
+        lnk_path.parent.mkdir(parents=True, exist_ok=True)
+        sc = shell.CreateShortcut(str(lnk_path))
+        sc.TargetPath = target
+        sc.Arguments = cmd_args
+        sc.WorkingDirectory = str(root)
+        sc.Description = desc
+        if ico.exists():
+            sc.IconLocation = f"{ico},0"
+        sc.Save()
+
+    appdata = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming")))
+    start_menu = appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "ULTRON.lnk"
+    startup_lnk = appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "ULTRON Tray.lnk"
+    desktop_lnk = Path(shell.SpecialFolders("Desktop")) / "ULTRON.lnk"
+
+    _write_lnk(start_menu, "-m ultron.cli", "Launch or Activate ULTRON Orb & Voice Node")
+    _write_lnk(desktop_lnk, "-m ultron.cli", "Launch or Activate ULTRON Orb & Voice Node")
+    print(f"Created Start Menu shortcut: {start_menu}")
+    print(f"Created Desktop shortcut: {desktop_lnk}")
+
+    if args.remove_startup and startup_lnk.exists():
+        startup_lnk.unlink()
+        print(f"Removed Startup entry: {startup_lnk}")
+    elif args.startup:
+        _write_lnk(startup_lnk, "-m ultron.cli --tray", "Start ULTRON silently in the Windows Taskbar Tray")
+        print(f"Created Startup Tray entry: {startup_lnk}")
+
+
+if __name__ == "__main__":
+    main_all()
