@@ -7,6 +7,7 @@ import asyncio
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 
 import httpx
@@ -57,6 +58,22 @@ async def _serve_hub_and_node(
             pass
 
 
+def _acquire_single_instance_mutex(name: str = "Local\\ULTRON_Edge_Widget_Mutex"):
+    """Return (mutex_handle, already_running) cleanly on Win32 to prevent duplicate processes."""
+    if sys.platform != "win32":
+        return None, False
+    try:
+        import win32api
+        import win32event
+        import winerror
+
+        handle = win32event.CreateMutex(None, False, name)
+        already = win32api.GetLastError() == winerror.ERROR_ALREADY_EXISTS
+        return handle, already
+    except Exception:
+        return None, False
+
+
 def main_all() -> None:
     parser = argparse.ArgumentParser(
         description="Run ULTRON Edge/Local Node + Floating Crimson Orb & Windows Taskbar Tray."
@@ -64,6 +81,7 @@ def main_all() -> None:
     parser.add_argument("--local", action="store_true", help="Force local FastAPI Hub instead of ULTRON_HUB_URL.")
     parser.add_argument("--no-voice", action="store_true", help="Disable local microphone capture.")
     parser.add_argument("--call", action="store_true", help="Continuous hands-free call mode without wake word.")
+    parser.add_argument("--wake-only", action="store_true", help="Require wake word instead of continuous hands-free mode.")
     parser.add_argument("--no-widget", action="store_true", help="Run headless without launching the floating desktop HUD.")
     parser.add_argument(
         "--hud",
@@ -82,29 +100,29 @@ def main_all() -> None:
     port_file = settings.data_dir / "widget_ctrl.port"
 
     use_widget = settings.show_widget and not args.no_widget
+    _mutex_handle = None
     if use_widget:
         from ultron.widget.hud import try_activate_existing_instance
 
-        if args.tray:
-            if port_file.exists():
-                try:
-                    import socket
-
-                    p = int(port_file.read_text(encoding="utf-8").strip())
-                    with socket.create_connection(("127.0.0.1", p), timeout=0.4):
-                        return
-                except Exception:
-                    pass
-        elif try_activate_existing_instance(port_file, command="SHOW_HUD" if args.hud else "ACTIVATE"):
+        _mutex_handle, already_running = _acquire_single_instance_mutex()
+        if already_running:
+            if args.tray:
+                return
+            deadline = time.monotonic() + 4.5
+            while time.monotonic() < deadline:
+                if try_activate_existing_instance(port_file, command="SHOW_HUD" if args.hud else "ACTIVATE"):
+                    return
+                time.sleep(0.15)
             return
 
+    hands_free = args.call or (use_widget and not args.tray and not args.wake_only)
     use_edge = bool(settings.ultron_hub_url.strip()) and not args.local
     if use_edge:
         node = DeviceNodeClient(
             settings,
             hub_ws_url=settings.resolved_hub_ws_url,
             enable_voice=not args.no_voice,
-            call_mode=args.call,
+            call_mode=hands_free,
         )
         if not use_widget:
             try:
@@ -139,7 +157,7 @@ def main_all() -> None:
 
     if not use_widget:
         try:
-            asyncio.run(_serve_hub_and_node(settings, no_voice=args.no_voice, call_mode=args.call))
+            asyncio.run(_serve_hub_and_node(settings, no_voice=args.no_voice, call_mode=hands_free))
         except KeyboardInterrupt:
             pass
         return
@@ -147,7 +165,7 @@ def main_all() -> None:
     holder: dict = {}
     bg_thread = threading.Thread(
         target=lambda: asyncio.run(
-            _serve_hub_and_node(settings, no_voice=args.no_voice, call_mode=args.call, server_holder=holder)
+            _serve_hub_and_node(settings, no_voice=args.no_voice, call_mode=hands_free, server_holder=holder)
         ),
         name="ultron-hub-runtime",
         daemon=True,

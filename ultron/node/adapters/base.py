@@ -40,7 +40,7 @@ class PlatformAdapter(ABC):
     def focus_window(self, target: str) -> str: ...
 
     @abstractmethod
-    def search_in_tab(self, query: str, site: str = "") -> str: ...
+    def search_in_tab(self, query: str, site: str = "", autoplay: bool = False) -> str: ...
 
     @abstractmethod
     def close_app(self, app_name: str) -> str: ...
@@ -98,7 +98,13 @@ class PlatformAdapter(ABC):
         if action == "focus_window":
             return {"message": self.focus_window(str(params.get("target", "")))}
         if action == "search_in_tab":
-            return {"message": self.search_in_tab(str(params.get("query", "")), str(params.get("site", "")))}
+            return {
+                "message": self.search_in_tab(
+                    str(params.get("query", "")),
+                    str(params.get("site", "")),
+                    autoplay=bool(params.get("autoplay", False)),
+                )
+            }
         if action == "close_app":
             return {"message": self.close_app(str(params.get("app_name", "")))}
         if action == "take_screenshot":

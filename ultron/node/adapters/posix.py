@@ -130,10 +130,15 @@ class PosixAdapter(PlatformAdapter):
     def focus_window(self, target: str) -> str:
         return f"Window switching for '{target}' is not yet supported on POSIX nodes."
 
-    def search_in_tab(self, query: str, site: str = "") -> str:
+    def search_in_tab(self, query: str, site: str = "", autoplay: bool = False) -> str:
         import urllib.parse
 
         if site.lower() == "youtube":
+            if autoplay:
+                from ultron.node.browser import resolve_youtube_top_video
+
+                webbrowser.open_new_tab(resolve_youtube_top_video(query))
+                return f"Now playing {query} on YouTube."
             webbrowser.open_new_tab(f"https://www.youtube.com/results?search_query={urllib.parse.quote(query)}")
             return f"Searched YouTube for {query}."
         webbrowser.open_new_tab(f"https://www.google.com/search?q={urllib.parse.quote(query)}")

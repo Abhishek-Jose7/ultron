@@ -288,20 +288,27 @@ class WindowsAdapter(PlatformAdapter):
                     return f"Switched to {label[:45]}."
         return msg
 
-    def search_in_tab(self, query: str, site: str = "") -> str:
+    def search_in_tab(self, query: str, site: str = "", autoplay: bool = False) -> str:
         q = query.strip()
         if not q:
             return "Specify a search query."
 
         use_pw, existing_hwnd = self._should_use_playwright()
         if use_pw:
-            res = self._get_browser().dispatch("search_in_tab", {"query": q, "site": site})
+            res = self._get_browser().dispatch("search_in_tab", {"query": q, "site": site, "autoplay": autoplay})
             return str(res.get("message") or res.get("friendly") or f"Searched for {q}.")
         if existing_hwnd:
-            res = self._get_desktop().native_browser_action(existing_hwnd, "search_in_tab", {"query": q, "site": site})
-            return str(res.get("message") or f"Searched for {q}.")
+            res = self._get_desktop().native_browser_action(
+                existing_hwnd, "search_in_tab", {"query": q, "site": site, "autoplay": autoplay}
+            )
+            return str(res.get("message") or res.get("friendly") or f"Searched for {q}.")
 
         if site.lower() == "youtube":
+            if autoplay:
+                from ultron.node.browser import resolve_youtube_top_video
+
+                webbrowser.open_new_tab(resolve_youtube_top_video(q))
+                return f"Now playing {q} on YouTube."
             webbrowser.open_new_tab(f"https://www.youtube.com/results?search_query={urllib.parse.quote(q)}")
             return f"Opened YouTube search for {q}."
         webbrowser.open_new_tab(f"https://www.google.com/search?q={urllib.parse.quote(q)}")
@@ -352,17 +359,37 @@ class WindowsAdapter(PlatformAdapter):
         return "Workstation locked."
 
     def sleep_system(self) -> str:
-        subprocess.run(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"], check=False, shell=False)
+        subprocess.run(
+            ["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"],
+            check=False,
+            shell=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
         return "Putting system to sleep."
 
     def shutdown_system(self, delay: int = 60) -> str:
-        subprocess.run(["shutdown", "/s", "/t", str(max(5, delay))], check=False, shell=False)
+        subprocess.run(
+            ["shutdown", "/s", "/t", str(max(5, delay))],
+            check=False,
+            shell=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
         return f"Scheduled shutdown in {max(5, delay)} seconds. Say 'cancel shutdown' to abort."
 
     def restart_system(self, delay: int = 60) -> str:
-        subprocess.run(["shutdown", "/r", "/t", str(max(5, delay))], check=False, shell=False)
+        subprocess.run(
+            ["shutdown", "/r", "/t", str(max(5, delay))],
+            check=False,
+            shell=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
         return f"Scheduled restart in {max(5, delay)} seconds. Say 'cancel shutdown' to abort."
 
     def cancel_shutdown(self) -> str:
-        subprocess.run(["shutdown", "/a"], check=False, shell=False)
+        subprocess.run(
+            ["shutdown", "/a"],
+            check=False,
+            shell=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
         return "Cancelled scheduled shutdown or restart."

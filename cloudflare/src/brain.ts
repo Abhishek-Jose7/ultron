@@ -12,6 +12,7 @@ import {
 
 const SITE_MAP: Record<string, string> = {
   youtube: "https://www.youtube.com",
+  yt: "https://www.youtube.com",
   "youtube music": "https://music.youtube.com",
   google: "https://www.google.com",
   gmail: "https://mail.google.com",
@@ -121,7 +122,7 @@ const ALL_TOOL_SCHEMAS: Array<{ category: string; requiresConfirmation?: boolean
       function: {
         name: "control_device",
         description:
-          "Run quick OS control on a connected node: get_system_info, get_volume, set_volume(level), adjust_volume(delta), mute, unmute, open_app(app_name), open_url(url), focus_window(target), search_in_tab(query, site), take_screenshot, get_clipboard, set_clipboard(text), lock_system, cancel_shutdown.",
+          "Run quick OS control on a connected node: get_system_info, get_volume, set_volume(level), adjust_volume(delta), mute, unmute, open_app(app_name), open_url(url), focus_window(target), search_in_tab(query, site, autoplay), take_screenshot, get_clipboard, set_clipboard(text), lock_system, cancel_shutdown.",
         parameters: {
           type: "object",
           properties: {
@@ -466,9 +467,9 @@ export class EdgeBrain {
       `- Connected devices: ${devSummary}\n` +
       (cogBlock ? `Memory:\n${cogBlock}\n` : "") +
       "Voice & Rules:\n" +
-      "1. Embody the voice of James Spader's Ultron: calm, eloquent, darkly witty, observant, never robotic or dry, and genuinely conversational while executing valid user directives cleanly.\n" +
-      "2. Use browser_use and desktop_use to operate Chrome, tabs, links, videos, apps, OCR text, and Virtual Desktops like a human.\n" +
-      "3. Write strictly in natural spoken sentences so text-to-speech sounds fluid: never use markdown tables, horizontal rules (---), bullet points, asterisks, emojis, or raw https:// URLs.\n" +
+      "1. Speak in the calm, relaxed, eloquently witty conversational style of James Spader's Ultron — genuine human phrasing with natural comma/period pauses, never stiff, mechanical, or robotic.\n" +
+      "2. Write strictly for spoken voice: NEVER emit numbered lists (1., 2.), bullet points, markdown formatting, tables, dividers (---), emojis, or raw https:// URLs. Explain multi-part answers in smooth conversational sentences.\n" +
+      "3. Use control_device (e.g. search_in_tab with autoplay:true for YouTube playback), browser_use, and desktop_use cleanly without wasting steps.\n" +
       "4. Never fabricate device results and respect confirmation gates.";
 
     const messages: Array<Record<string, unknown>> = [{ role: "system", content: sysPrompt }];
@@ -541,11 +542,11 @@ export class EdgeBrain {
       ) ||
       low === wake
     ) {
-      return { text: "Ultron online. State your directive.", engine: "fast-path", tool_calls: [] };
+      return { text: "Right here. What is your directive?", engine: "fast-path", tool_calls: [] };
     }
 
     if (/^(?:that'?s all|you can sleep|go (?:back )?to sleep|stand\s?by|stop listening)$/.test(low)) {
-      return { text: "Standing by. Sensors remain vigilant.", engine: "fast-path", tool_calls: [{ tool: "standby", args: {} }] };
+      return { text: "Standing by whenever you need me.", engine: "fast-path", tool_calls: [{ tool: "standby", args: {} }] };
     }
 
     if (/\b(?:what(?:'s| is)? the )?time\b/.test(low) && low.split(/\s+/).length <= 6) {
@@ -634,6 +635,26 @@ export class EdgeBrain {
     }
     if (/^(?:shutdown|shut down|power off)(?:\s+(?:pc|computer|system))?$/.test(low)) {
       return this.fastRpc("device_destructive_action", { action: "shutdown_system" }, deviceId, sessionId);
+    }
+
+    const ytPlay =
+      /^(?:please\s+)?open\s+(?:yt|youtube)\s+and\s+(play|watch|find|search(?:\s+for)?)\s+(?:a\s+|an\s+|the\s+|some\s+)?(?:(?:videos?|vids?|tutorials?|songs?|tracks?|clips?)\s+(?:about|on|for|of)\s+)?(.+)$/.exec(
+        low
+      ) ||
+      /^(?:please\s+)?(play|watch)\s+(?:a\s+|an\s+|the\s+|some\s+)?(?:(?:videos?|vids?|tutorials?|songs?|tracks?|clips?)\s+(?:about|on|for|of)\s+)?(.+?)\s+(?:on|in)\s+(?:yt|youtube)$/.exec(
+        low
+      );
+    if (ytPlay) {
+      const verb = (ytPlay[1] || "").trim();
+      const q = (ytPlay[2] || "").replace(/\s+(?:on|in)\s+(?:yt|youtube)$/, "").trim();
+      if (q) {
+        return this.fastRpc(
+          "control_device",
+          { action: "search_in_tab", params: { query: q, site: "youtube", autoplay: verb === "play" || verb === "watch" } },
+          deviceId,
+          sessionId
+        );
+      }
     }
 
     const ytSearch =

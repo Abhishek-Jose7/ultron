@@ -49,6 +49,7 @@ class DeviceNodeClient:
 
     def trigger_listen_now(self) -> bool:
         if self.voice_loop:
+            self.voice_loop.set_call_mode(True)
             self.voice_loop.trigger_manual_listen()
             return True
         return False
@@ -206,6 +207,7 @@ class DeviceNodeClient:
                 log.debug("Turn %s finished [%s]", msg.get("turn_id"), msg.get("engine"))
             tool_calls = msg.get("tool_calls") or []
             if any(tc.get("tool") == "standby" for tc in tool_calls) and self.voice_loop:
+                self.voice_loop.set_call_mode(False)
                 self.voice_loop.end_followup()
 
         elif mtype == "interrupted":

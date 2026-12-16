@@ -246,6 +246,7 @@ class HybridSTT:
                 capture_output=True,
                 timeout=15,
                 shell=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             return proc.stdout, 16000
         finally:

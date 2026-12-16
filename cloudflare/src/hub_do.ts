@@ -198,8 +198,23 @@ export class UltronHubDO extends DurableObject<Env> {
 
   private emitStreamReply(ws: WebSocket, turnId: string, resp: ChatResponse): void {
     const { clauses, remainder } = popSpeakableClauses(resp.text || "");
-    const parts = [...clauses];
-    if (remainder.trim()) parts.push(remainder.trim());
+    const rawSentences = [...clauses];
+    if (remainder.trim()) rawSentences.push(remainder.trim());
+
+    // Merge consecutive sentences into cohesive speech blocks (~380 chars) so TTS keeps natural pacing
+    const parts: string[] = [];
+    let current = "";
+    for (const sentence of rawSentences) {
+      if (!current) {
+        current = sentence;
+      } else if (current.length + 1 + sentence.length <= 380) {
+        current = `${current} ${sentence}`;
+      } else {
+        parts.push(current);
+        current = sentence;
+      }
+    }
+    if (current) parts.push(current);
     if (!parts.length && resp.text) parts.push(resp.text);
 
     parts.forEach((clause, seq) => {

@@ -51,6 +51,7 @@ _APP_MAP = {
 _SITE_MAP = {
     "youtube music": "https://music.youtube.com",
     "youtube": "https://www.youtube.com",
+    "yt": "https://www.youtube.com",
     "google": "https://www.google.com",
     "gmail": "https://mail.google.com",
     "github": "https://github.com",
@@ -99,11 +100,22 @@ def _strip_reasoning(text: str) -> str:
 
 
 def _pop_clauses(buffer: str, *, min_len: int = 20) -> tuple[List[str], str]:
-    """Extract ready-to-speak clauses from a streaming token buffer."""
+    """Extract ready-to-speak sentence clauses without chopping ordinals like '1.'."""
     ready: List[str] = []
-    pattern = re.compile(r"([.!?;:\n]+)\s+")
+    pattern = re.compile(r"([.!?\n]+)\s+")
     while True:
-        match = pattern.search(buffer)
+        search_from = 0
+        match = None
+        while True:
+            candidate_m = pattern.search(buffer, search_from)
+            if not candidate_m:
+                break
+            prefix = buffer[: candidate_m.start()]
+            if candidate_m.group(1) == "." and re.search(r"(?:^|\s)\d{1,2}$", prefix):
+                search_from = candidate_m.end()
+                continue
+            match = candidate_m
+            break
         if not match:
             break
         end = match.end()
@@ -382,12 +394,12 @@ class HybridBrain:
                 low,
             )
         ):
-            return BrainResponse(text="Standing by. Sensors remain vigilant.", engine="fast-path", tool_calls=[{"tool": "standby", "args": {}}])
+            return BrainResponse(text="Standing by whenever you need me.", engine="fast-path", tool_calls=[{"tool": "standby", "args": {}}])
 
         # Fast greetings (<5ms, avoids 3-10s LLM round-trip for a simple hello)
         wake_re = re.escape(self.settings.wake_word.lower())
         if re.fullmatch(rf"(?:hi|hello|hey|yo|greetings|good\s+(?:morning|afternoon|evening))(?:\s+{wake_re})?(?:\s+there)?", low):
-            return BrainResponse(text="Ultron online. State your directive.", engine="fast-path")
+            return BrainResponse(text="Right here. What is your directive?", engine="fast-path")
 
         # Virtual Desktop navigation (Windows 10/11 multiple desktops)
         m_vdesk_num = re.fullmatch(r"(?:go|switch|move|navigate)\s+(?:to\s+)?(?:virtual\s+)?desktop\s+(\d+)", low)
@@ -454,6 +466,28 @@ class HybridBrain:
             return await self._invoke_with_confirm("browser_use", {"action": "forward"}, ctx)
         if re.fullmatch(r"(?:refresh|reload)(?:\s+(?:the\s+)?(?:page|tab))?", low):
             return await self._invoke_with_confirm("browser_use", {"action": "reload"}, ctx)
+
+        # Play / search a YouTube video in one step (e.g. "open yt and play a vid on how to make a christmas tree")
+        m_yt_play = re.fullmatch(
+            r"(?:please\s+)?open\s+(?:yt|youtube)\s+and\s+(play|watch|find|search(?:\s+for)?)\s+(?:a\s+|an\s+|the\s+|some\s+)?(?:(?:videos?|vids?|tutorials?|songs?|tracks?|clips?)\s+(?:about|on|for|of)\s+)?(.+)",
+            low,
+        ) or re.fullmatch(
+            r"(?:please\s+)?(play|watch)\s+(?:a\s+|an\s+|the\s+|some\s+)?(?:(?:videos?|vids?|tutorials?|songs?|tracks?|clips?)\s+(?:about|on|for|of)\s+)?(.+?)\s+(?:on|in)\s+(?:yt|youtube)",
+            low,
+        )
+        if m_yt_play:
+            verb = (m_yt_play.group(1) or "").strip()
+            q = (m_yt_play.group(2) or "").strip()
+            q = re.sub(r"\s+(?:on|in)\s+(?:yt|youtube)$", "", q).strip()
+            if q:
+                return await self._invoke_with_confirm(
+                    "control_device",
+                    {
+                        "action": "search_in_tab",
+                        "params": {"query": q, "site": "youtube", "autoplay": verb in {"play", "watch"}},
+                    },
+                    ctx,
+                )
 
         # Focus / navigate to an open window or tab
         m_focus = re.fullmatch(r"(?:navigate|switch|go|focus)\s+(?:to\s+)?(?:the\s+)?(.+?)(?:\s+(?:window|app|tab))?", low)
@@ -523,14 +557,14 @@ class HybridBrain:
 
         if compact:
             return (
-                f"You are ULTRON, speaking with the calm, eloquent, dryly witty cadence of James Spader's Ultron. "
+                f"You are ULTRON, speaking in a calm, naturally conversational, effortlessly witty tone modeled after James Spader's Ultron. "
                 f"Now: {now_str}. Source device: {ctx.source_device_id}. Connected devices: {dev_summary}. "
-                f"Converse naturally without markdown or bullet lists, execute valid directives cleanly, and invoke tools when needed.{cog_section}"
+                f"Speak like a sharp human interlocutor with natural phrasing and organic pauses — never stiff, robotic, or list-heavy. "
+                f"Write plain spoken prose with zero numbered lists, bullet points, markdown, or URLs, and invoke tools when needed.{cog_section}"
             )
 
         return (
-            "You are ULTRON, a multi-device AI architect with Hermes-style coding tools, human-like cognitive memory, "
-            "and cross-device control.\n"
+            "You are ULTRON, a multi-device AI assistant with coding tools, cognitive memory, and live device control.\n"
             f"- Current local time: {now_str}\n"
             f"- Request channel: {ctx.channel} | Source device: {ctx.source_device_id}\n"
             f"- Connected devices: {dev_summary}\n"
@@ -538,14 +572,12 @@ class HybridBrain:
             f"- Saved SKILL.md skills: {skill_summary}"
             f"{cog_section}\n"
             "Voice & Rules:\n"
-            "1. Embody the voice of James Spader's Ultron: calm, eloquent, darkly witty, observant, never dry or robotic, yet reliably executing your operator's valid directives.\n"
-            "2. Call tools for real actions (browser_use, desktop_use, control_device, web_search, calendar, reminders, memory, email, coding).\n"
-            "3. Operate open Chrome/Edge or Playwright browsers via browser_use: open/navigate, switch_tab, close_tab (e.g. close_tab query='youtube'), new_tab, inspect interactive elements [1]..[N], click links/videos/buttons, type into inputs, press keys (Space/k/f), scroll, back/forward, and read_page.\n"
-            "4. Operate any desktop app, laptop window, app tab, or Windows Virtual Desktop via desktop_use: switch_desktop (next/prev/other/new/overview or desktop_index), list_windows, inspect_screen/read_screen (UIA + OCR targets), click_ui, type_text, press_keys, scroll_ui, move_or_drag, and window_action.\n"
-            "5. Never claim inability to click links, scroll, switch browser tabs, switch desktops, or close tabs—execute step-by-step via browser_use or desktop_use.\n"
-            "6. Never fabricate tool results or device state, and uphold required safety confirmation gates.\n"
-            "7. Write strictly in natural spoken prose so TTS sounds fluid: never emit markdown formatting, horizontal rules (---), bullet points, tables, emojis, or raw https:// URLs.\n"
-            "8. If an action is genuinely impossible after trying appropriate tools, state the bottleneck smoothly in one sentence."
+            "1. Speak in the natural, relaxed, eloquently witty voice of James Spader's Ultron — warm conversational flow with clear phrasing and comma/period pauses, never clipped, mechanical, or robotic.\n"
+            "2. Write strictly for the ear: NEVER use numbered lists (1., 2.), bullet points, markdown asterisks, bolding, tables, horizontal dividers (---), emojis, or raw https:// URLs. Explain even multi-step answers in smooth, natural sentences.\n"
+            "3. Call tools for real actions (browser_use, desktop_use, control_device, web_search, calendar, reminders, memory, email, coding). To play a YouTube video, use control_device search_in_tab with autoplay=true or browser_use in one clean flow.\n"
+            "4. Operate open Chrome/Edge or Playwright browsers via browser_use, and Windows apps, OCR text, or Virtual Desktops via desktop_use.\n"
+            "5. Never fabricate tool results or device state, and uphold required safety confirmation gates.\n"
+            "6. If an action is genuinely impossible after trying tools, explain the snag naturally in one concise sentence."
         )
 
     def _recent_messages(self, session_id: str, limit: int = 3) -> List[Dict[str, str]]:

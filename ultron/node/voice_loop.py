@@ -264,19 +264,11 @@ class VoiceLoop:
                 SetLogLevel(-1)
                 model = Model(str(vosk_dir))
                 wake = self.settings.wake_word.lower().strip()
-                grammar = json.dumps(
-                    [
-                        wake,
-                        f"hey {wake}",
-                        f"ok {wake}",
-                        f"{wake} open",
-                        f"{wake} check",
-                        f"{wake} search",
-                        "jarv",
-                        "hey service",
-                        "[unk]",
-                    ]
-                )
+                aliases = [wake, f"hey {wake}", f"ok {wake}", f"{wake} open", f"{wake} check", f"{wake} search"]
+                if wake == "ultron":
+                    aliases.extend(["ultra", "hey ultra", "tron", "alton", "oltron", "alt run"])
+                aliases.append("[unk]")
+                grammar = json.dumps(aliases)
                 self._vosk_wake_rec = KaldiRecognizer(model, self.SAMPLE_RATE, grammar)
                 return f"vosk-grammar ('{wake}' + 12s follow-up)"
             except Exception as exc:
@@ -429,15 +421,16 @@ class VoiceLoop:
                             self._oww_model.reset()
                     elif self._vosk_wake_rec is not None:
                         wake = self.settings.wake_word.lower()
+                        wake_hits = (wake, "ultra", "tron", "alton", "oltron", "alt run") if wake == "ultron" else (wake,)
                         if self._vosk_wake_rec.AcceptWaveform(frame):
                             res = json.loads(self._vosk_wake_rec.Result())
                             txt = (res.get("text") or "").lower()
-                            if wake in txt or "jarv" in txt or "hey service" in txt:
+                            if any(w in txt for w in wake_hits):
                                 triggered = True
                                 include_preroll = True
                         else:
                             part = json.loads(self._vosk_wake_rec.PartialResult()).get("partial", "").lower()
-                            if wake in part or "jarv" in part or "hey service" in part:
+                            if any(w in part for w in wake_hits):
                                 triggered = True
                                 include_preroll = True
                                 self._vosk_wake_rec.Reset()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import queue
+import re
 import threading
 import time
 import urllib.parse
@@ -164,6 +165,27 @@ def normalize_url_or_query(raw: str) -> str:
 def friendly_site_name(url: str) -> str:
     host = urllib.parse.urlparse(url).netloc.removeprefix("www.").lower()
     return _FRIENDLY_SITES.get(host, host or "page")
+
+
+def resolve_youtube_top_video(query: str) -> str:
+    """Resolve the top YouTube watch URL for a query (falls back cleanly to search URL)."""
+    q = (query or "").strip()
+    search_url = f"https://www.youtube.com/results?search_query={urllib.parse.quote(q)}"
+    if not q:
+        return "https://www.youtube.com"
+    try:
+        req = urllib.request.Request(
+            search_url,
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
+        )
+        with urllib.request.urlopen(req, timeout=4.0) as resp:
+            html = resp.read(500_000).decode("utf-8", errors="ignore")
+        m = re.search(r'"videoId":"([A-Za-z0-9_-]{11})"', html)
+        if m:
+            return f"https://www.youtube.com/watch?v={m.group(1)}&autoplay=1"
+    except Exception:
+        pass
+    return search_url
 
 
 def _normalize_key_combo(key: str) -> str:
@@ -552,7 +574,13 @@ class BrowserController:
                 if yt_tab is not None:
                     page = yt_tab
                     self._active_page = page
-                else:
+                if p.get("autoplay"):
+                    video_url = resolve_youtube_top_video(query)
+                    page.goto(video_url, wait_until="domcontentloaded", timeout=20000)
+                    self._wait_settle(page, pause_sec=0.5)
+                    self._bring_to_front(page)
+                    return {"url": page.url, "title": page.title() or query, "friendly": f"Playing {query} on YouTube.", "message": f"Now playing {query} on YouTube."}
+                if yt_tab is None:
                     page.goto("https://www.youtube.com", wait_until="domcontentloaded", timeout=20000)
                     self._wait_settle(page, pause_sec=0.4)
                 self._bring_to_front(page)

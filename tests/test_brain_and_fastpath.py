@@ -9,10 +9,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from ultron.config import Settings
-from ultron.hub.brain import HybridBrain
+from ultron.hub.brain import HybridBrain, _pop_clauses
 from ultron.hub.memory import MemoryStore
 from ultron.hub.registry import DeviceRegistry
 from ultron.hub.tools import build_tool_registry
+from ultron.hub.tts import sanitize_for_speech
 
 
 class FakeNodeWS:
@@ -345,4 +346,39 @@ async def test_intent_schema_pruning_rate_limit_rotation_and_cloud_failover(tmp_
         res2 = await brain.process_message("Tell me a joke", session_id="rl2")
     assert res2.engine.startswith("cerebras:")
     assert "Cerebras" in res2.text
+
+
+@pytest.mark.asyncio
+async def test_youtube_autoplay_fastpath_and_natural_speech_chunking(tmp_path: Path):
+    brain, _, _, ws = await _make_brain(tmp_path, groq_key="", offline=True)
+
+    yt_play = await brain.process_message(
+        "open yt and play a vid on how to make a christmas tree",
+        source_device_id="win-desk",
+        session_id="yt-play",
+    )
+    assert yt_play.engine == "fast-path"
+    assert ws.calls[-1] == (
+        "search_in_tab",
+        {"query": "how to make a christmas tree", "site": "youtube", "autoplay": True},
+    )
+
+    yt_vid = await brain.process_message(
+        "play a video about origami on youtube",
+        source_device_id="win-desk",
+        session_id="yt-play",
+    )
+    assert yt_vid.engine == "fast-path"
+    assert ws.calls[-1] == ("search_in_tab", {"query": "origami", "site": "youtube", "autoplay": True})
+
+    yt_open = await brain.process_message("open yt", source_device_id="win-desk", session_id="yt-play")
+    assert yt_open.engine == "fast-path"
+    assert ws.calls[-1] == ("open_url", {"url": "https://www.youtube.com"})
+
+    clauses, rem = _pop_clauses("1. Gather pine cones carefully. 2. Decorate the tree.")
+    assert clauses == ["1. Gather pine cones carefully."]
+    assert rem == "2. Decorate the tree."
+
+    spoken = sanitize_for_speech("1. Gather pine cones\n2. Assemble the tree --- neatly")
+    assert spoken == "Gather pine cones Assemble the tree neatly"
 

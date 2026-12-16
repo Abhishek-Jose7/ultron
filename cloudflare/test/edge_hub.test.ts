@@ -12,7 +12,7 @@ import {
   wavStats,
 } from "../src/llm";
 import { EdgeMemoryStore } from "../src/memory";
-import { verifySecretToken } from "../src/types";
+import { popSpeakableClauses, verifySecretToken } from "../src/types";
 
 const AUTH = { Authorization: "Bearer test-edge-secret" };
 
@@ -156,6 +156,28 @@ describe("ULTRON Edge Hub (Cloudflare Workers + SQLite DO + D1)", () => {
     expect(chatData.engine).toBe("fast-path");
     expect(chatData.text).toContain("browser_action");
     expect(chatData.text).toContain("youtube");
+
+    // "open yt and play a vid on ..." resolves in <5ms fast-path to search_in_tab(autoplay: true)
+    const ytPlay = await SELF.fetch("http://example.com/api/chat", {
+      method: "POST",
+      headers: { ...AUTH, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: "open yt and play a vid on how to make a christmas tree",
+        device_id: "laptop-win32",
+        session_id: "s-yt",
+      }),
+    });
+    expect(ytPlay.status).toBe(200);
+    const ytData = (await ytPlay.json()) as { text: string; engine: string };
+    expect(ytData.engine).toBe("fast-path");
+    expect(ytData.text).toContain("search_in_tab");
+    expect(ytData.text).toContain("how to make a christmas tree");
+    expect(ytData.text).toContain('"autoplay":true');
+
+    // Ordinal numbers must not fracture TTS into choppy fragments
+    const splitCheck = popSpeakableClauses("1. Gather branches. 2. Decorate carefully. Enjoy the glow.");
+    expect(splitCheck.clauses).toEqual(["1. Gather branches.", "2. Decorate carefully.", "Enjoy the glow."]);
+    expect(splitCheck.remainder).toBe("");
 
     // Confirmation gate blocks shutdown until approved
     const shutResp = await SELF.fetch("http://example.com/api/chat", {

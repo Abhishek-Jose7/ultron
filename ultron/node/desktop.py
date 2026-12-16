@@ -209,11 +209,12 @@ foreach ($ln in $res.Lines) {{
 """
     encoded = base64.b64encode(ps_script.encode("utf-16le")).decode("ascii")
     proc = subprocess.run(
-        ["powershell", "-NoProfile", "-EncodedCommand", encoded],
+        ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
         capture_output=True,
         text=True,
         timeout=12,
         shell=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if proc.returncode != 0 or not (proc.stdout or "").strip():
         return {"text": "", "lines": []}
@@ -890,6 +891,21 @@ class DesktopController:
             bring_hwnd_to_front(hwnd)
             time.sleep(0.18)
             if site == "youtube":
+                if p.get("autoplay"):
+                    from ultron.node.browser import resolve_youtube_top_video
+
+                    video_url = resolve_youtube_top_video(query)
+                    ok, _ = self._native_switch_tab(hwnd, query="youtube")
+                    if not ok:
+                        pyautogui.hotkey("ctrl", "t")
+                        time.sleep(0.18)
+                    pyautogui.hotkey("ctrl", "l")
+                    time.sleep(0.12)
+                    pyperclip.copy(video_url)
+                    pyautogui.hotkey("ctrl", "v")
+                    time.sleep(0.06)
+                    pyautogui.press("enter")
+                    return {"friendly": f"Playing {query} on YouTube.", "message": f"Now playing {query} on YouTube."}
                 ok, _ = self._native_switch_tab(hwnd, query="youtube")
                 if ok:
                     pyautogui.press("/")

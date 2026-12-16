@@ -33,6 +33,7 @@ def sanitize_for_speech(text: str) -> str:
         return host or "the website"
 
     out = re.sub(r"https?://\S+", _clean_url, out)
+    out = re.sub(r"(?:^|\n|(?<=[.!?]\s))\s*\d{1,2}[.)]\s+(?=[A-Za-z])", " ", out)
     out = re.sub(r"[-=~_*`#>|•]{2,}", " ", out)
     out = re.sub(r"(?:^|\s)[-*•#>~|]+(?:\s|$)", " ", out)
     out = re.sub(r"[*_`#>~|]+", " ", out)
@@ -210,8 +211,8 @@ class HybridTTS:
             comm = edge_tts.Communicate(
                 text,
                 voice=self.settings.edge_tts_voice,
-                rate="-3%",
-                pitch="-8Hz",
+                rate="+0%",
+                pitch="-2Hz",
             )
             mp3_buf = bytearray()
             async for chunk in comm.stream():
@@ -259,7 +260,7 @@ class HybridTTS:
             has_piper = self._find_piper_onnx() is not None
             try:
                 if has_piper:
-                    wav_bytes = await asyncio.wait_for(self._edge_synthesize(spoken), timeout=1.4)
+                    wav_bytes = await asyncio.wait_for(self._edge_synthesize(spoken), timeout=7.0)
                 else:
                     wav_bytes = await self._edge_synthesize(spoken)
             except asyncio.TimeoutError:

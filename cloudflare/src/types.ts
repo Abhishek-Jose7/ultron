@@ -80,17 +80,30 @@ export async function verifySecretToken(provided: string, expected: string): Pro
   return crypto.subtle.timingSafeEqual(digestA, digestB);
 }
 
-/** Split streaming reply text into speakable sentence/clause chunks. */
+/** Split streaming reply text into natural sentence chunks without chopping numbered lists or clauses. */
 export function popSpeakableClauses(buffer: string): { clauses: string[]; remainder: string } {
   const clauses: string[] = [];
   let rem = buffer;
-  const re = /(.+?[.!?](?:\s|$)|.{42,}?[;,:](?:\s|$))/s;
+  const re = /[.!?](?:\s|$)/g;
   while (rem) {
-    const m = re.exec(rem);
-    if (!m) break;
-    const chunk = m[1].trim();
+    re.lastIndex = 0;
+    let splitAt = -1;
+    let matchLen = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(rem)) !== null) {
+      const before = rem.slice(0, m.index);
+      // Do not split after short list ordinals like "1." or "2." or initials like "J."
+      if (/(?:^|\s)\d{1,2}$/.test(before) && m[0].startsWith(".")) {
+        continue;
+      }
+      splitAt = m.index + m[0].length;
+      matchLen = m[0].length;
+      break;
+    }
+    if (splitAt < 0 || matchLen === 0) break;
+    const chunk = rem.slice(0, splitAt).trim();
     if (chunk) clauses.push(chunk);
-    rem = rem.slice(m.index + m[0].length);
+    rem = rem.slice(splitAt);
   }
   return { clauses, remainder: rem };
 }
