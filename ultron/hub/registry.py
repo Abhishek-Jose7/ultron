@@ -155,13 +155,17 @@ class DeviceRegistry:
         else:
             fut.set_exception(RuntimeError(error or "Remote RPC error"))
 
-    async def broadcast(self, event: Dict[str, Any], *, target_device_id: str = "") -> None:
+    async def broadcast(
+        self, event: Dict[str, Any], *, target_device_id: str = "", exclude_device_id: str = ""
+    ) -> None:
         targets = (
             [self._devices[target_device_id]]
             if target_device_id and target_device_id in self._devices
             else list(self._devices.values())
         )
         for conn in list(targets):
+            if exclude_device_id and conn.device_id == exclude_device_id:
+                continue
             try:
                 await conn.websocket.send_json(event)
             except Exception:

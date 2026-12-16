@@ -501,7 +501,8 @@ def create_app(settings: Optional[Settings] = None, *, enable_background: bool =
                             "device_id": device_id or "voice-node",
                             "text": user_text,
                             "stt_engine": stt_res["engine"],
-                        }
+                        },
+                        exclude_device_id=device_id or "",
                     )
                     if not user_text:
                         await websocket.send_json(
@@ -550,7 +551,8 @@ def create_app(settings: Optional[Settings] = None, *, enable_background: bool =
                                 "device_id": device_id or "voice-node",
                                 "text": chunk.text,
                                 "engine": chunk.engine,
-                            }
+                            },
+                            exclude_device_id=device_id or "",
                         )
             except asyncio.CancelledError:
                 try:

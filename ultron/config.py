@@ -68,7 +68,7 @@ class Settings(BaseSettings):
     ollama_model: str = Field(default="gemma3:4b", alias="OLLAMA_MODEL")
     vosk_model_path: str = Field(default="models/vosk-small-en-in", alias="VOSK_MODEL_PATH")
     tts_engine: str = Field(default="auto", alias="TTS_ENGINE")
-    edge_tts_voice: str = Field(default="en-GB-RyanNeural", alias="EDGE_TTS_VOICE")
+    edge_tts_voice: str = Field(default="en-US-AndrewNeural", alias="EDGE_TTS_VOICE")
     piper_voice: str = Field(default="en_GB-alan-medium", alias="PIPER_VOICE")
     voice_rate: int = Field(default=150, alias="VOICE_RATE")
     voice_volume: float = Field(default=1.0, alias="VOICE_VOLUME")

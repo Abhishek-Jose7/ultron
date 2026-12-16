@@ -86,10 +86,13 @@ def test_widget_bridge_imports_and_modes():
 def test_sanitize_for_speech_strips_urls_and_markdown():
     from ultron.hub.tts import sanitize_for_speech
 
-    raw = "Opened **YouTube** at https://www.youtube.com/results?search_query=anime for `test`."
+    raw = "Opened **YouTube** at https://www.youtube.com/results?search_query=anime for `test`.\n---\n- multi-device link | ok"
     cleaned = sanitize_for_speech(raw)
     assert "https://" not in cleaned
     assert "**" not in cleaned
+    assert "---" not in cleaned
+    assert "|" not in cleaned
+    assert "multi-device" in cleaned
     assert "`" not in cleaned
     assert "youtube.com" in cleaned.lower()
 

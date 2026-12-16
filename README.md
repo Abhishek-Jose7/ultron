@@ -52,3 +52,22 @@ uv run ultron-mcp
 ```powershell
 uv run pytest
 ```
+
+## Deploying Your Own 24/7 Cloudflare Edge Hub (Zero Credit Card)
+
+Another user can stand up their own private instance on a free Cloudflare account (`Workers + Durable Objects + D1 + Vectorize + Workers AI`):
+
+```powershell
+cd cloudflare
+npm install
+npx wrangler login
+npx wrangler d1 create ultron-db --no-update-config
+npx wrangler vectorize create ultron-brain --dimensions=384 --metric=cosine --no-update-config
+# Paste the returned D1 database_id into cloudflare/wrangler.jsonc
+npx wrangler d1 migrations apply ultron-db --remote
+npx wrangler secret put ULTRON_AUTH_TOKEN
+npx wrangler secret put GROQ_API_KEY
+npm run deploy
+```
+
+Then set `ULTRON_HUB_URL=https://ultron-edge-hub.<subdomain>.workers.dev` and `ULTRON_AUTH_TOKEN` in `.env`, and run `uv run ultron-shortcuts --startup` on Windows (or `uv run ultron` / `uv run ultron-node`).

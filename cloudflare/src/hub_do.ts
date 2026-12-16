@@ -163,7 +163,8 @@ export class UltronHubDO extends DurableObject<Env> {
           text: stt.text,
           stt_engine: stt.engine,
         },
-        (d) => d.kind === "ui"
+        (d) => d.kind === "ui",
+        ws
       );
       if (!stt.text) {
         ws.send(JSON.stringify({ type: "turn_done", turn_id: turnId, text: "", engine: stt.engine }));
@@ -223,7 +224,11 @@ export class UltronHubDO extends DurableObject<Env> {
         pending_confirmation: resp.pending_confirmation || null,
       })
     );
-    this.broadcast({ type: "hud_reply", device_id: "edge-hub", text: resp.text, engine: resp.engine }, (d) => d.kind === "ui");
+    this.broadcast(
+      { type: "hud_reply", device_id: "edge-hub", text: resp.text, engine: resp.engine },
+      (d) => d.kind === "ui",
+      ws
+    );
   }
 
   // --- Durable Object Alarms (Reminders & Sleep Consolidation 24/7) ---
@@ -350,9 +355,14 @@ export class UltronHubDO extends DurableObject<Env> {
     });
   }
 
-  private broadcast(payload: Record<string, unknown>, filter?: (d: DeviceInfo) => boolean): void {
+  private broadcast(
+    payload: Record<string, unknown>,
+    filter?: (d: DeviceInfo) => boolean,
+    excludeWs?: WebSocket
+  ): void {
     const encoded = JSON.stringify(payload);
     for (const ws of this.ctx.getWebSockets()) {
+      if (excludeWs && ws === excludeWs) continue;
       const att = ws.deserializeAttachment() as DeviceInfo | null;
       if (!att) continue;
       if (filter && !filter(att)) continue;

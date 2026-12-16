@@ -187,6 +187,22 @@ describe("ULTRON Edge Hub (Cloudflare Workers + SQLite DO + D1)", () => {
     const devData = (await devResp.json()) as { devices: Array<{ device_id: string }> };
     expect(devData.devices.some((d) => d.device_id === "laptop-win32")).toBe(true);
 
+    // UI socket originating chat_stream receives turn_done once and never receives duplicate hud_reply
+    const uiResp = await SELF.fetch("http://example.com/ws?token=test-edge-secret", {
+      headers: { Upgrade: "websocket" },
+    });
+    const uiWs = uiResp.webSocket!;
+    uiWs.accept();
+    const uiMsgs: Array<Record<string, unknown>> = [];
+    uiWs.addEventListener("message", (ev) => uiMsgs.push(JSON.parse(String(ev.data)) as Record<string, unknown>));
+    uiWs.send(JSON.stringify({ type: "register", device_id: "phone-ui", name: "Phone", platform: "mobile-web", location: "browser", kind: "ui" }));
+    await new Promise((r) => setTimeout(r, 20));
+    uiWs.send(JSON.stringify({ type: "chat_stream", turn_id: "t-dedup", message: "Hello Ultron", session_id: "s-ui" }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(uiMsgs.some((m) => m.type === "turn_done" && m.turn_id === "t-dedup")).toBe(true);
+    expect(uiMsgs.some((m) => m.type === "hud_reply")).toBe(false);
+
+    uiWs.close();
     clientWs.close();
   });
 });

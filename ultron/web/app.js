@@ -30,6 +30,109 @@
   const audioQueue = [];
   let currentAudio = null;
   let streamMsgEls = {};
+  let activeTurnId = "";
+  let browserSpeaking = false;
+  let lastSpeechEndMs = 0;
+  let selectedVoice = null;
+
+  function sanitizeForSpeech(text) {
+    let out = String(text || "");
+    out = out.replace(/\[([^\]]+)\]\(https?:\/\/[^\)]+\)/g, "$1");
+    out = out.replace(/https?:\/\/\S+/g, (u) => {
+      try {
+        return new URL(u).hostname.replace(/^www\./, "") || "the link";
+      } catch (_) {
+        return "the link";
+      }
+    });
+    out = out.replace(/[-=~_*`#>|•]{2,}/g, " ");
+    out = out.replace(/(^|\s)[-*•#>]+(\s|$)/g, " ");
+    out = out.replace(/[*_`#>~|]/g, " ");
+    return out.replace(/\s+/g, " ").trim();
+  }
+
+  function pickUltronVoice() {
+    if (!("speechSynthesis" in window)) return null;
+    const voices = window.speechSynthesis.getVoices() || [];
+    const en = voices.filter((v) => /^en/i.test(v.lang || ""));
+    if (!en.length) return voices[0] || null;
+    const femaleRe = /\b(female|samantha|victoria|karen|zira|hazel|serena|aria|jenny|emma|moira|tessa|veena|allison|ava|susan|kate)\b/i;
+    const malePref = [
+      /andrew/i,
+      /christopher/i,
+      /brian/i,
+      /guy/i,
+      /steffan/i,
+      /daniel/i,
+      /google uk english male/i,
+      /\bryan\b/i,
+      /\barthur\b/i,
+      /\baaron\b/i,
+      /\bmark\b/i,
+      /\bdavid\b/i,
+      /\bgeorge\b/i,
+      /\bmale\b/i,
+    ];
+    for (const pat of malePref) {
+      const hit = en.find((v) => pat.test(v.name || "") && !femaleRe.test(v.name || ""));
+      if (hit) {
+        selectedVoice = hit;
+        return hit;
+      }
+    }
+    const nonFemale = en.find((v) => !femaleRe.test(v.name || ""));
+    selectedVoice = nonFemale || en[0];
+    return selectedVoice;
+  }
+
+  if ("speechSynthesis" in window) {
+    pickUltronVoice();
+    window.speechSynthesis.onvoiceschanged = pickUltronVoice;
+  }
+
+  function isPlayingVoice() {
+    return Boolean(
+      currentAudio ||
+      audioQueue.length ||
+      browserSpeaking ||
+      ("speechSynthesis" in window && window.speechSynthesis.speaking)
+    );
+  }
+
+  function speakBrowserClause(text, turnId) {
+    if (!voiceReply || isWidget || !("speechSynthesis" in window)) return;
+    const clean = sanitizeForSpeech(text);
+    if (!clean) return;
+    try {
+      const utt = new SpeechSynthesisUtterance(clean);
+      const voice = selectedVoice || pickUltronVoice();
+      if (voice) {
+        utt.voice = voice;
+        utt.lang = voice.lang || "en-US";
+      }
+      utt.rate = 0.96;
+      utt.pitch = 0.82;
+      utt.onstart = () => {
+        if (activeTurnId && turnId !== activeTurnId) {
+          window.speechSynthesis.cancel();
+          return;
+        }
+        browserSpeaking = true;
+        setHudState("speaking");
+      };
+      utt.onend = () => {
+        browserSpeaking = false;
+        lastSpeechEndMs = Date.now();
+        if (!isPlayingVoice()) setHudState(callState ? "listening" : "idle");
+      };
+      utt.onerror = () => {
+        browserSpeaking = false;
+        lastSpeechEndMs = Date.now();
+      };
+      browserSpeaking = true;
+      window.speechSynthesis.speak(utt);
+    } catch (_) {}
+  }
 
   const $ = (id) => document.getElementById(id);
   const feed = $("chat-feed");
@@ -157,13 +260,21 @@
     });
   }
 
-  function interruptAudioPlayback() {
+  function interruptAudioPlayback(sendSignal = true) {
     audioQueue.length = 0;
     if (currentAudio) {
       currentAudio.pause();
       currentAudio = null;
     }
-    if (ws && ws.readyState === WebSocket.OPEN) {
+    if ("speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (_) {}
+    }
+    if (browserSpeaking) lastSpeechEndMs = Date.now();
+    browserSpeaking = false;
+    activeTurnId = "";
+    if (sendSignal && ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: "interrupt" }));
     }
     setHudState(callState ? "listening" : "idle");
@@ -371,10 +482,17 @@
           appendMsg("assistant", "No speech recognized. Check your microphone input or speak closer.", "AUDIO // EMPTY");
           setHudState(callState ? "listening" : "idle");
         }
+      } else if (msg.type === "interrupted") {
+        interruptAudioPlayback(false);
       } else if (msg.type === "tts_chunk") {
         const tid = msg.turn_id || "stream";
+        if (activeTurnId && activeTurnId !== tid) {
+          interruptAudioPlayback(false);
+        }
+        activeTurnId = tid;
         if (!streamMsgEls[tid]) {
           streamMsgEls[tid] = appendMsg("assistant", msg.text || "", msg.engine || "STREAM");
+          streamMsgEls[tid].rawText = msg.text || "";
         } else {
           const cur = streamMsgEls[tid].rawText ? `${streamMsgEls[tid].rawText} ${msg.text || ""}`.trim() : (msg.text || "");
           streamMsgEls[tid].rawText = cur;
@@ -382,11 +500,8 @@
           feed.scrollTop = feed.scrollHeight;
         }
         enqueueBase64Wav(msg.audio_b64);
-        if (!msg.audio_b64 && !isWidget && voiceReply && msg.text && "speechSynthesis" in window) {
-          try {
-            const utt = new SpeechSynthesisUtterance(msg.text.replace(/[*_`#]/g, ""));
-            window.speechSynthesis.speak(utt);
-          } catch (_) {}
+        if (!msg.audio_b64) {
+          speakBrowserClause(msg.text, tid);
         }
       } else if (msg.type === "turn_done") {
         const tid = msg.turn_id || "stream";
@@ -394,9 +509,14 @@
           if (msg.text) streamMsgEls[tid].body.innerHTML = formatRichText(msg.text);
           delete streamMsgEls[tid];
         } else if (msg.text) {
+          if (activeTurnId && activeTurnId !== tid) {
+            interruptAudioPlayback(false);
+          }
+          activeTurnId = tid;
           appendMsg("assistant", msg.text, msg.engine, msg.pending_confirmation);
+          if (!msg.audio_b64) speakBrowserClause(msg.text, tid);
         }
-        if (!currentAudio && !audioQueue.length) {
+        if (!isPlayingVoice()) {
           setHudState(callState ? "listening" : "idle");
         }
         refreshStatus();
@@ -423,7 +543,7 @@
           ? "#ffaa00"
           : document.body.classList.contains("state-hearing")
             ? "#00f5a0"
-            : "#00e5ff";
+            : "#ff2e4c";
         ctx2d.fillRect(i * step + 1, (h - bh) / 2, step - 3, bh);
       }
     }
@@ -462,46 +582,75 @@
 
     let speaking = false;
     let silenceFrames = 0;
+    let voicedFrames = 0;
+    let bargeFrames = 0;
     let noiseFloor = 0.004;
     let chunks = [];
-    const silenceMax = Math.ceil((0.65 * ctx.sampleRate) / 2048);
+    const preRoll = [];
+    const preRollMax = Math.max(3, Math.ceil((0.28 * ctx.sampleRate) / 2048));
+    const silenceMax = Math.ceil((1.15 * ctx.sampleRate) / 2048);
+    const minVoicedFrames = Math.max(4, Math.ceil((0.32 * ctx.sampleRate) / 2048));
 
     const state = { active: true, stream, ctx, processor, muteGain };
     callState = state;
 
     processor.onaudioprocess = (e) => {
       if (!state.active) return;
-      const input = e.inputBuffer.getChannelData(0);
+      const frame = new Float32Array(e.inputBuffer.getChannelData(0));
       let sum = 0;
-      for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
-      const rms = Math.sqrt(sum / input.length);
+      for (let i = 0; i < frame.length; i++) sum += frame[i] * frame[i];
+      const rms = Math.sqrt(sum / frame.length);
       currentRms = Math.min(1, rms * 14);
 
+      // Guard against capturing Ultron's own speaker playback on mobile
+      const speakingOut = isPlayingVoice() || Date.now() - lastSpeechEndMs < 480;
       if (!speaking) {
-        noiseFloor = 0.95 * noiseFloor + 0.05 * Math.min(rms, 0.02);
+        preRoll.push(frame);
+        if (preRoll.length > preRollMax) preRoll.shift();
+        if (!speakingOut) {
+          noiseFloor = 0.94 * noiseFloor + 0.06 * Math.min(rms, 0.02);
+        }
       }
-      const thresh = Math.max(0.008, noiseFloor * 2.5);
+
+      const thresh = speakingOut
+        ? Math.max(0.036, noiseFloor * 4.5)
+        : Math.max(0.011, noiseFloor * 2.8);
 
       if (rms > thresh) {
-        if (currentAudio) interruptAudioPlayback();
+        if (speakingOut) {
+          bargeFrames++;
+          if (bargeFrames < 3) return;
+          interruptAudioPlayback();
+        }
+        bargeFrames = 0;
         if (!speaking) {
           speaking = true;
-          chunks = [];
+          voicedFrames = 0;
+          chunks = [...preRoll];
           setHudState("hearing");
         }
+        voicedFrames++;
         silenceFrames = 0;
-        chunks.push(new Float32Array(input));
+        chunks.push(frame);
       } else if (speaking) {
-        chunks.push(new Float32Array(input));
+        bargeFrames = 0;
+        chunks.push(frame);
         silenceFrames++;
         if (silenceFrames >= silenceMax) {
           speaking = false;
           silenceFrames = 0;
-          const wavBlob = encodeMono16kWav(chunks, ctx.sampleRate);
-          chunks = [];
-          setHudState("thinking");
-          sendStreamBlob(wavBlob);
+          if (voicedFrames >= minVoicedFrames) {
+            const wavBlob = encodeMono16kWav(chunks, ctx.sampleRate);
+            chunks = [];
+            setHudState("thinking");
+            sendStreamBlob(wavBlob);
+          } else {
+            chunks = [];
+            setHudState("listening");
+          }
         }
+      } else {
+        bargeFrames = 0;
       }
     };
 
@@ -643,6 +792,7 @@
     const msg = input.value.trim();
     if (!msg) return;
     input.value = "";
+    interruptAudioPlayback();
     appendMsg("user", msg);
     setHudState("thinking");
     if (ws && ws.readyState === WebSocket.OPEN) {
@@ -660,8 +810,11 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: msg, device_id: "web-pwa", session_id: "web", want_audio: voiceReply }),
     });
+    const restTurnId = `rest-${Date.now()}`;
+    activeTurnId = restTurnId;
     appendMsg("assistant", res.text, res.engine, res.pending_confirmation);
     enqueueBase64Wav(res.audio_b64);
+    if (!res.audio_b64) speakBrowserClause(res.text, restTurnId);
     refreshStatus();
   };
 

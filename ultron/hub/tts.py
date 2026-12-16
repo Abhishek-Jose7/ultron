@@ -1,4 +1,4 @@
-"""Natural Neural TTS: Edge-TTS (en-GB-RyanNeural online) -> Piper (en_GB-alan-medium offline) -> SAPI5 backup."""
+"""Natural Neural TTS: Edge-TTS (en-US-AndrewNeural online) -> Piper (en_GB-alan-medium offline) -> SAPI5 backup."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ log = get_logger("ultron.tts")
 
 
 def sanitize_for_speech(text: str) -> str:
-    """Strip markdown formatting and raw URLs so TTS never reads 'https colon slash slash' or asterisks."""
+    """Strip markdown formatting, dashes/dividers, and raw URLs so TTS sounds natural."""
     out = text or ""
     # Replace markdown links [label](https://...) -> label
     out = re.sub(r"\[([^\]]+)\]\(https?://[^\)]+\)", r"\1", out)
@@ -33,7 +33,9 @@ def sanitize_for_speech(text: str) -> str:
         return host or "the website"
 
     out = re.sub(r"https?://\S+", _clean_url, out)
-    out = re.sub(r"[*_`#>]+", " ", out)
+    out = re.sub(r"[-=~_*`#>|•]{2,}", " ", out)
+    out = re.sub(r"(?:^|\s)[-*•#>~|]+(?:\s|$)", " ", out)
+    out = re.sub(r"[*_`#>~|]+", " ", out)
     out = re.sub(r"\s+", " ", out).strip()
     return out
 
@@ -56,6 +58,14 @@ class _WindowsSAPIWorker:
         voice = None
         try:
             voice = win32com.client.Dispatch("SAPI.SpVoice")
+            try:
+                for v in voice.GetVoices():
+                    desc = (v.GetDescription() or "").lower()
+                    if any(k in desc for k in ("david", "mark", "george", "ryan", "male")):
+                        voice.Voice = v
+                        break
+            except Exception:
+                pass
             voice.Rate = self._sapi_rate
             voice.Volume = self._sapi_volume
         except Exception as exc:
@@ -197,7 +207,12 @@ class HybridTTS:
             import edge_tts
             import miniaudio
 
-            comm = edge_tts.Communicate(text, voice=self.settings.edge_tts_voice)
+            comm = edge_tts.Communicate(
+                text,
+                voice=self.settings.edge_tts_voice,
+                rate="-3%",
+                pitch="-8Hz",
+            )
             mp3_buf = bytearray()
             async for chunk in comm.stream():
                 if chunk.get("type") == "audio":
