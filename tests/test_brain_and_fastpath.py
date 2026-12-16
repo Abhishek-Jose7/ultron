@@ -282,19 +282,50 @@ async def test_intent_schema_pruning_rate_limit_rotation_and_cloud_failover(tmp_
     assert len(yt_schemas) <= 6
     assert len(json.dumps(yt_schemas)) < len(json.dumps(full_schemas)) * 0.45
 
-    # 2. 429 RateLimitError rotates cleanly from openai/gpt-oss-20b to qwen/qwen3.8-27b
+    # 2. 429 RateLimitError rotates across keys first (gsk_k1 -> gsk_k2), then models (qwen/qwen3.8-27b)
     req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
     rl_err = RateLimitError("rate_limit_exceeded", response=httpx.Response(429, request=req), body=None)
     ok_msg = SimpleNamespace(content="Playing the first video.", tool_calls=[])
 
-    fake_groq = MagicMock()
-    fake_groq.chat.completions.create = AsyncMock(
-        side_effect=[rl_err, SimpleNamespace(choices=[SimpleNamespace(message=ok_msg)])]
-    )
-    with patch("groq.AsyncGroq", return_value=fake_groq):
+    created_keys: list[str] = []
+
+    def _groq_factory(*, api_key: str, timeout: float = 25.0):
+        created_keys.append(api_key)
+        inst = MagicMock()
+        if api_key == "gsk_k1":
+            inst.chat.completions.create = AsyncMock(
+                side_effect=[rl_err, SimpleNamespace(choices=[SimpleNamespace(message=ok_msg)])]
+            )
+        else:
+            inst.chat.completions.create = AsyncMock(return_value=SimpleNamespace(choices=[SimpleNamespace(message=ok_msg)]))
+        return inst
+
+    with patch("groq.AsyncGroq", side_effect=_groq_factory):
         res = await brain.process_message("Explain black holes briefly", session_id="rl1")
-    assert res.engine == "groq:qwen/qwen3.8-27b"
+    assert res.engine == "groq:openai/gpt-oss-20b"
+    assert created_keys == ["gsk_k1", "gsk_k2"]
     assert "Playing" in res.text
+
+    # Turn 2 rotates round-robin to start on gsk_k2 directly & skips cooled-down (gsk_k1, gpt-oss-20b), falling over to qwen
+    all_20b_rl_calls: list[tuple[str, str]] = []
+
+    def _groq_model_failover(*, api_key: str, timeout: float = 25.0):
+        inst = MagicMock()
+
+        async def _create(**kwargs):
+            all_20b_rl_calls.append((api_key, kwargs["model"]))
+            if kwargs["model"] == "openai/gpt-oss-20b":
+                raise rl_err
+            return SimpleNamespace(choices=[SimpleNamespace(message=ok_msg)])
+
+        inst.chat.completions.create = _create
+        return inst
+
+    with patch("groq.AsyncGroq", side_effect=_groq_model_failover):
+        res_m = await brain.process_message("Explain neutron stars", session_id="rl1b")
+    assert res_m.engine == "groq:qwen/qwen3.8-27b"
+    assert all_20b_rl_calls[0][0] == "gsk_k2"
+    assert ("gsk_k1", "openai/gpt-oss-20b") not in all_20b_rl_calls
 
     # 3. Exhausted Groq rate limits fall over automatically to free backup cloud (Cerebras/Gemini)
     settings.cerebras_api_key = "csk_test"

@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import wave
 from pathlib import Path
 
@@ -83,6 +84,8 @@ class HybridSTT:
         self.settings = settings
         self._vosk_model = None
         self._vosk_lock = threading.Lock()
+        self._groq_cursor = 0
+        self._groq_cooldown: dict[str, float] = {}
 
     def _get_vosk_model(self):
         if self._vosk_model is not None:
@@ -126,6 +129,17 @@ class HybridSTT:
         text = await asyncio.to_thread(self._transcribe_vosk_sync, wav_bytes, upload_name)
         return {"text": text.strip(), "engine": "vosk-offline"}
 
+    def _rotated_groq_keys(self) -> list[str]:
+        keys = self.settings.groq_key_list or ([self.settings.groq_api_key] if self.settings.groq_api_key else [])
+        if not keys:
+            return []
+        off = self._groq_cursor % len(keys)
+        self._groq_cursor = (self._groq_cursor + 1) % len(keys)
+        rotated = keys[off:] + keys[:off]
+        now = time.monotonic()
+        warm = [k for k in rotated if self._groq_cooldown.get(k, 0.0) <= now]
+        return warm or rotated
+
     async def _transcribe_groq(
         self,
         audio_bytes: bytes,
@@ -135,27 +149,52 @@ class HybridSTT:
         peak: int = 9999,
         wav_dur: float = 2.0,
     ) -> str:
-        from groq import AsyncGroq
+        from groq import APIStatusError, AsyncGroq
 
-        client = AsyncGroq(api_key=self.settings.primary_groq_key or self.settings.groq_api_key, timeout=8.0)
-        file_obj = io.BytesIO(audio_bytes)
-        file_obj.name = filename
-        resp = await client.audio.transcriptions.create(
-            file=file_obj,
-            model=self.settings.groq_stt_model,
-            response_format="verbose_json",
-            language="en",
-            prompt="ULTRON voice commands: open YouTube, play the first video, scroll down, switch tab, close YouTube, desktop 2.",
-        )
-        data = resp.model_dump() if hasattr(resp, "model_dump") else (dict(resp) if isinstance(resp, dict) else {"text": str(resp)})
-        text = str(data.get("text") or "").strip()
-        segs = data.get("segments") or []
-        max_seg_dur = max((float(s.get("end", 0)) - float(s.get("start", 0)) for s in segs), default=0.0)
-        avg_logprob = min((float(s.get("avg_logprob", 0.0)) for s in segs), default=0.0)
-        if is_likely_whisper_phantom(text, rms, peak, max_seg_dur=max_seg_dur, wav_dur=wav_dur, avg_logprob=avg_logprob):
-            log.info("Filtered Whisper phantom %r (rms=%.0f, peak=%d, seg=%.1fs)", text, rms, peak, max_seg_dur)
-            return ""
-        return text
+        last_exc: Exception | None = None
+        keys = self._rotated_groq_keys()
+        for key in keys:
+            try:
+                client = AsyncGroq(api_key=key, timeout=8.0)
+                file_obj = io.BytesIO(audio_bytes)
+                file_obj.name = filename
+                resp = await client.audio.transcriptions.create(
+                    file=file_obj,
+                    model=self.settings.groq_stt_model,
+                    response_format="verbose_json",
+                    language="en",
+                    prompt="ULTRON voice commands: open YouTube, play the first video, scroll down, switch tab, close YouTube, desktop 2.",
+                )
+                data = (
+                    resp.model_dump()
+                    if hasattr(resp, "model_dump")
+                    else (dict(resp) if isinstance(resp, dict) else {"text": str(resp)})
+                )
+                text = str(data.get("text") or "").strip()
+                segs = data.get("segments") or []
+                max_seg_dur = max((float(s.get("end", 0)) - float(s.get("start", 0)) for s in segs), default=0.0)
+                avg_logprob = min((float(s.get("avg_logprob", 0.0)) for s in segs), default=0.0)
+                if is_likely_whisper_phantom(
+                    text, rms, peak, max_seg_dur=max_seg_dur, wav_dur=wav_dur, avg_logprob=avg_logprob
+                ):
+                    log.info("Filtered Whisper phantom %r (rms=%.0f, peak=%d, seg=%.1fs)", text, rms, peak, max_seg_dur)
+                    return ""
+                return text
+            except APIStatusError as exc:
+                status = getattr(exc, "status_code", 0)
+                if status in {401, 403, 404, 429} or status >= 500:
+                    ttl = 300.0 if status in {401, 403, 404} else 60.0
+                    self._groq_cooldown[key] = time.monotonic() + ttl
+                    log.warning("Groq STT key rotated on HTTP %s: %s", status, exc)
+                    last_exc = exc
+                    continue
+                raise
+            except Exception as exc:
+                last_exc = exc
+                continue
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError("No Groq API key configured for STT")
 
     def _transcribe_vosk_sync(self, audio_bytes: bytes, filename: str) -> str:
         from vosk import KaldiRecognizer

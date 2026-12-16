@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -137,6 +138,8 @@ class HybridBrain:
         self.registry = registry
         self.cognition = cognition or CognitiveBrain(settings, memory)
         self._pending: Dict[str, PendingConfirmation] = {}
+        self._groq_cursor = 0
+        self._groq_cooldown: Dict[tuple[str, str], float] = {}
 
     def _make_ctx(self, *, source_device_id: str, session_id: str, channel: str) -> ToolContext:
         return ToolContext(
@@ -633,13 +636,25 @@ class HybridBrain:
         return out
 
     def _groq_targets(self) -> List[tuple[str, str]]:
-        keys = self.settings.groq_key_list or [self.settings.groq_api_key]
+        keys = self.settings.groq_key_list or ([self.settings.groq_api_key] if self.settings.groq_api_key else [])
+        if not keys:
+            return []
+        off = self._groq_cursor % len(keys)
+        self._groq_cursor = (self._groq_cursor + 1) % len(keys)
+        rotated_keys = keys[off:] + keys[:off]
         models = self._groq_models()
-        # Rotate across models first (each has its own 8k TPM pool), then extra keys
-        return [(key, model) for key in keys for model in models if key]
+        # Rotate across all keys on primary model first, skipping targets currently in cooldown
+        all_pairs = [(key, model) for model in models for key in rotated_keys if key]
+        now = time.monotonic()
+        warm = [pair for pair in all_pairs if self._groq_cooldown.get(pair, 0.0) <= now]
+        return warm or all_pairs
+
+    def _mark_groq_cooldown(self, key: str, model: str, status: int) -> None:
+        ttl = 300.0 if status in {401, 403, 404} else 60.0
+        self._groq_cooldown[(key, model)] = time.monotonic() + ttl
 
     async def _run_groq_agent(self, user_text: str, ctx: ToolContext) -> BrainResponse:
-        from groq import AsyncGroq, NotFoundError, RateLimitError
+        from groq import APIStatusError, AsyncGroq, NotFoundError, RateLimitError
 
         targets = self._groq_targets()
         schemas = self._select_schemas(user_text)
@@ -672,17 +687,22 @@ class HybridBrain:
                         max_tokens=900,
                     )
                     break
-                except (NotFoundError, RateLimitError) as exc:
-                    if target_idx + 1 < len(targets):
-                        next_model = targets[target_idx + 1][1]
-                        log.warning(
-                            "Groq '%s' hit %s; switching to '%s'",
-                            active_model,
-                            type(exc).__name__,
-                            next_model,
-                        )
-                        target_idx += 1
-                        continue
+                except (NotFoundError, RateLimitError, APIStatusError) as exc:
+                    status = getattr(exc, "status_code", 429 if isinstance(exc, RateLimitError) else 404)
+                    if isinstance(exc, (NotFoundError, RateLimitError)) or status in {401, 403, 404, 429} or status >= 500:
+                        self._mark_groq_cooldown(api_key, active_model, status)
+                        if target_idx + 1 < len(targets):
+                            next_key, next_model = targets[target_idx + 1]
+                            log.warning(
+                                "Groq '%s' (key ...%s) hit %s; switching to '%s' (key ...%s)",
+                                active_model,
+                                api_key[-4:],
+                                type(exc).__name__,
+                                next_model,
+                                next_key[-4:],
+                            )
+                            target_idx += 1
+                            continue
                     raise
             msg = completion.choices[0].message
             tool_calls = getattr(msg, "tool_calls", None) or []
@@ -1126,7 +1146,7 @@ class HybridBrain:
         )
 
     async def _stream_groq_agent(self, user_text: str, ctx: ToolContext) -> AsyncIterator[StreamChunk]:
-        from groq import AsyncGroq, NotFoundError, RateLimitError
+        from groq import APIStatusError, AsyncGroq, NotFoundError, RateLimitError
 
         targets = self._groq_targets()
         schemas = self._select_schemas(user_text)
@@ -1159,16 +1179,22 @@ class HybridBrain:
                         stream=True,
                     )
                     break
-                except (NotFoundError, RateLimitError) as exc:
-                    if target_idx + 1 < len(targets):
-                        log.warning(
-                            "Groq '%s' hit %s; switching to '%s'",
-                            active_model,
-                            type(exc).__name__,
-                            targets[target_idx + 1][1],
-                        )
-                        target_idx += 1
-                        continue
+                except (NotFoundError, RateLimitError, APIStatusError) as exc:
+                    status = getattr(exc, "status_code", 429 if isinstance(exc, RateLimitError) else 404)
+                    if isinstance(exc, (NotFoundError, RateLimitError)) or status in {401, 403, 404, 429} or status >= 500:
+                        self._mark_groq_cooldown(api_key, active_model, status)
+                        if target_idx + 1 < len(targets):
+                            next_key, next_model = targets[target_idx + 1]
+                            log.warning(
+                                "Groq '%s' (key ...%s) hit %s; switching to '%s' (key ...%s)",
+                                active_model,
+                                api_key[-4:],
+                                type(exc).__name__,
+                                next_model,
+                                next_key[-4:],
+                            )
+                            target_idx += 1
+                            continue
                     raise
             buf = ""
             full_text = ""

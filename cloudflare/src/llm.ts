@@ -89,11 +89,42 @@ export function isLikelyPhantomTranscript(
   return false;
 }
 
+const keyCooldownUntil = new Map<string, number>();
+let sttKeyCursor = 0;
+let llmKeyCursor = 0;
+
+export function resetGroqRotationState(): void {
+  keyCooldownUntil.clear();
+  sttKeyCursor = 0;
+  llmKeyCursor = 0;
+}
+
+export function isGroqTargetCoolingDown(slot: string, now = Date.now()): boolean {
+  const until = keyCooldownUntil.get(slot);
+  if (!until) return false;
+  if (now >= until) {
+    keyCooldownUntil.delete(slot);
+    return false;
+  }
+  return true;
+}
+
+export function markGroqCooldown(slot: string, status: number, now = Date.now()): void {
+  const ttlMs = status === 401 || status === 403 || status === 404 ? 300_000 : 60_000;
+  keyCooldownUntil.set(slot, now + ttlMs);
+}
+
+export function rotateArray<T>(items: T[], startIdx: number): T[] {
+  if (items.length <= 1) return [...items];
+  const off = ((startIdx % items.length) + items.length) % items.length;
+  return [...items.slice(off), ...items.slice(0, off)];
+}
+
 export function parseGroqKeys(rawKey: string | undefined): string[] {
   if (!rawKey) return [];
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const part of rawKey.split(",")) {
+  for (const part of rawKey.split(/[\n,;]+/)) {
     const clean = part.trim();
     if (clean && clean !== "your_groq_api_key_here" && !seen.has(clean)) {
       seen.add(clean);
@@ -115,12 +146,17 @@ export async function transcribeEdgeAudio(
   }
 
   const keys = parseGroqKeys(env.GROQ_API_KEY);
-  for (const key of keys) {
+  const rotatedKeys = rotateArray(keys, sttKeyCursor);
+  if (keys.length > 0) sttKeyCursor = (sttKeyCursor + 1) % keys.length;
+  const sttModel = env.GROQ_STT_MODEL || "whisper-large-v3-turbo";
+
+  const activeKeys = rotatedKeys.filter((k) => !isGroqTargetCoolingDown(`stt:${k}:${sttModel}`));
+  for (const key of activeKeys.length ? activeKeys : rotatedKeys) {
     try {
       const form = new FormData();
       const blob = new Blob([wav], { type: "audio/wav" });
       form.append("file", blob, opts.isRawPcm ? "stream.wav" : opts.filename || "audio.wav");
-      form.append("model", env.GROQ_STT_MODEL || "whisper-large-v3-turbo");
+      form.append("model", sttModel);
       form.append("response_format", "verbose_json");
       form.append("language", "en");
       form.append(
@@ -133,7 +169,10 @@ export async function transcribeEdgeAudio(
         headers: { Authorization: `Bearer ${key}` },
         body: form,
       });
-      if (resp.status === 429) continue;
+      if (resp.status === 429 || resp.status === 401 || resp.status === 403 || resp.status >= 500) {
+        markGroqCooldown(`stt:${key}:${sttModel}`, resp.status);
+        continue;
+      }
       if (!resp.ok) throw new Error(`Groq STT ${resp.status}`);
       const data = (await resp.json()) as {
         text?: string;
@@ -190,24 +229,33 @@ interface ProviderTarget {
   url: string;
   apiKey: string;
   model: string;
+  cooldownSlot?: string;
 }
 
-function buildProviderChain(env: Env): ProviderTarget[] {
+export function buildProviderChain(env: Env): ProviderTarget[] {
   const chain: ProviderTarget[] = [];
   const groqKeys = parseGroqKeys(env.GROQ_API_KEY);
+  const rotatedKeys = rotateArray(groqKeys, llmKeyCursor);
+  if (groqKeys.length > 0) llmKeyCursor = (llmKeyCursor + 1) % groqKeys.length;
   const groqModels = Array.from(
     new Set([env.GROQ_MODEL || "openai/gpt-oss-20b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b"])
   );
-  for (const key of groqKeys) {
-    for (const model of groqModels) {
-      chain.push({
+
+  // Rotate across all Groq keys on the primary model first, skipping targets in cooldown
+  const groqPairs: ProviderTarget[] = [];
+  for (const model of groqModels) {
+    for (const key of rotatedKeys) {
+      groqPairs.push({
         label: `groq:${model}`,
         url: "https://api.groq.com/openai/v1/chat/completions",
         apiKey: key,
         model,
+        cooldownSlot: `llm:${key}:${model}`,
       });
     }
   }
+  const warmPairs = groqPairs.filter((t) => !t.cooldownSlot || !isGroqTargetCoolingDown(t.cooldownSlot));
+  chain.push(...(warmPairs.length ? warmPairs : groqPairs));
   if (env.GEMINI_API_KEY?.trim()) {
     const model = env.GEMINI_MODEL || "gemini-2.5-flash";
     chain.push({
@@ -261,7 +309,8 @@ export async function runFreeCloudLLM(
           max_tokens: 900,
         }),
       });
-      if (resp.status === 404 || resp.status === 429 || resp.status >= 500) {
+      if (resp.status === 401 || resp.status === 403 || resp.status === 404 || resp.status === 429 || resp.status >= 500) {
+        if (target.cooldownSlot) markGroqCooldown(target.cooldownSlot, resp.status);
         logJson("warn", "Provider rotated on error status", { provider: target.label, status: resp.status });
         continue;
       }

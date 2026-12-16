@@ -1,8 +1,23 @@
 {
+  "id": "/",
   "name": "ULTRON Multi-Device Hub",
   "short_name": "ULTRON",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0b0306",
-  "theme_color": "#0b0306"
+  "theme_color": "#0b0306",
+  "icons": [
+    {
+      "src": "/static/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
 }

@@ -2,7 +2,15 @@ import { env, evictDurableObject, runDurableObjectAlarm, SELF } from "cloudflare
 import { describe, expect, it } from "vitest";
 
 import { selectToolSchemas } from "../src/brain";
-import { isLikelyPhantomTranscript, pcm16ToWav, wavStats } from "../src/llm";
+import {
+  buildProviderChain,
+  isLikelyPhantomTranscript,
+  markGroqCooldown,
+  parseGroqKeys,
+  pcm16ToWav,
+  resetGroqRotationState,
+  wavStats,
+} from "../src/llm";
 import { EdgeMemoryStore } from "../src/memory";
 import { verifySecretToken } from "../src/types";
 
@@ -55,6 +63,19 @@ describe("ULTRON Edge Hub (Cloudflare Workers + SQLite DO + D1)", () => {
     expect(stats.peak).toBe(0);
     expect(isLikelyPhantomTranscript("Thank you.", 80, 350, 29.9, 1.0, -0.3)).toBe(true);
     expect(isLikelyPhantomTranscript("Thank you.", 350, 2500, 1.1, 1.4, -0.2)).toBe(false);
+
+    resetGroqRotationState();
+    const keys = parseGroqKeys("gsk_a, gsk_b\ngsk_c; gsk_a");
+    expect(keys).toEqual(["gsk_a", "gsk_b", "gsk_c"]);
+    const fakeEnv = { ...env, GROQ_API_KEY: "gsk_a,gsk_b,gsk_c" } as Env;
+    const c1 = buildProviderChain(fakeEnv).filter((p) => p.label.startsWith("groq:"));
+    expect(c1.slice(0, 3).map((p) => p.apiKey)).toEqual(["gsk_a", "gsk_b", "gsk_c"]);
+    expect(c1[0].model).toBe("openai/gpt-oss-20b");
+    const c2 = buildProviderChain(fakeEnv).filter((p) => p.label.startsWith("groq:"));
+    expect(c2.slice(0, 3).map((p) => p.apiKey)).toEqual(["gsk_b", "gsk_c", "gsk_a"]);
+    markGroqCooldown("llm:gsk_c:openai/gpt-oss-20b", 429);
+    const c3 = buildProviderChain(fakeEnv).filter((p) => p.label.startsWith("groq:"));
+    expect(c3.some((p) => p.apiKey === "gsk_c" && p.model === "openai/gpt-oss-20b")).toBe(false);
   });
 
   it("persists cognitive beliefs, vector episodes, KG hops, and consolidates memory in D1", async () => {

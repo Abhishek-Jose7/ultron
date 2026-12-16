@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import secrets
 import socket
 from pathlib import Path
@@ -167,7 +168,7 @@ class Settings(BaseSettings):
     @property
     def groq_key_list(self) -> List[str]:
         keys: List[str] = []
-        for k in self.groq_api_key.split(","):
+        for k in re.split(r"[\n,;]+", self.groq_api_key):
             cleaned = k.strip()
             if cleaned and cleaned != "your_groq_api_key_here" and cleaned not in keys:
                 keys.append(cleaned)
