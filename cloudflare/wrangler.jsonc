@@ -1,0 +1,74 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "jarvis-edge-hub",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-08-22",
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	"workers_dev": true,
+	"observability": {
+		"enabled": true,
+		"logs": {
+			"enabled": true,
+			"head_sampling_rate": 1
+		},
+		"traces": {
+			"enabled": true,
+			"head_sampling_rate": 0.05
+		}
+	},
+	"assets": {
+		"directory": "../jarvis/web",
+		"binding": "ASSETS",
+		"run_worker_first": [
+			"/api/*",
+			"/ws",
+			"/health",
+			"/webhooks/*"
+		]
+	},
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "JARVIS_HUB",
+				"class_name": "JarvisHubDO"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": [
+				"JarvisHubDO"
+			]
+		}
+	],
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "jarvis-db",
+			"database_id": "a703dfea-64a0-4577-9782-da7a8fa7ab4e",
+			"migrations_dir": "migrations"
+		}
+	],
+	"vectorize": [
+		{
+			"binding": "VEC_BRAIN",
+			"index_name": "jarvis-brain"
+		}
+	],
+	"ai": {
+		"binding": "AI"
+	},
+	"vars": {
+		"GROQ_MODEL": "openai/gpt-oss-20b",
+		"GROQ_STT_MODEL": "whisper-large-v3-turbo",
+		"GEMINI_MODEL": "gemini-2.5-flash",
+		"OPENROUTER_MODEL": "meta-llama/llama-3.3-70b-instruct:free",
+		"CF_AI_MODEL": "@cf/meta/llama-3.1-8b-instruct",
+		"CF_EMBED_MODEL": "@cf/baai/bge-small-en-v1.5",
+		"WAKE_WORD": "jarvis",
+		"HUB_ROOM": "primary"
+	}
+}

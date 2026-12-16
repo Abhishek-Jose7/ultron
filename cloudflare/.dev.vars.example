@@ -1,0 +1,14 @@
+# Copy to .dev.vars for local `npm run dev` / tests, OR set in production via `npx wrangler secret put <KEY>`
+JARVIS_AUTH_TOKEN=change_me_to_random_secret
+GROQ_API_KEY=your_groq_api_key_here
+GEMINI_API_KEY=
+OPENROUTER_API_KEY=
+FALLBACK_LLM_BASE_URL=
+FALLBACK_LLM_API_KEY=
+FALLBACK_LLM_MODEL=
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_ALLOWED_USER_IDS=
+TELEGRAM_WEBHOOK_SECRET=
+WHATSAPP_VERIFY_TOKEN=jarvis-whatsapp-verify
+WHATSAPP_ACCESS_TOKEN=
+WHATSAPP_PHONE_NUMBER_ID=

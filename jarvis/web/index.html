@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#030a12" />
+  <title>J.A.R.V.I.S. // MK-VII HUD</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body class="state-idle">
+  <!-- Pure Circular Floating Arc Reactor (ZERO outer container in orb mode) -->
+  <div id="orb-view" class="orb-view pywebview-drag-region">
+    <div class="arc-reactor arc-circle" id="orb-reactor" title="Click core to speak • Hover for HUD/Call • Drag bezel to move">
+      <svg viewBox="0 0 220 220" class="reactor-svg">
+        <defs>
+          <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="1" />
+            <stop offset="35%" stop-color="#00e5ff" stop-opacity="0.95" />
+            <stop offset="75%" stop-color="#007799" stop-opacity="0.4" />
+            <stop offset="100%" stop-color="#02101c" stop-opacity="0.96" />
+          </radialGradient>
+        </defs>
+        <circle cx="110" cy="110" r="109" fill="#020c16" />
+        <circle cx="110" cy="110" r="99" fill="none" stroke="rgba(0,229,255,0.65)" stroke-width="2" />
+        <circle cx="110" cy="110" r="90" class="ring ring-outer" />
+        <circle cx="110" cy="110" r="78" class="ring ring-ticks" />
+        <circle cx="110" cy="110" r="65" class="ring ring-dashed" />
+        <circle cx="110" cy="110" r="51" class="ring ring-mid" />
+        <circle cx="110" cy="110" r="35" fill="url(#coreGlow)" class="core-disc" />
+      </svg>
+      <div class="orb-center">
+        <div class="orb-label" id="orb-state-label">JARVIS</div>
+        <div class="orb-hover-actions">
+          <button id="orb-expand-btn" class="orb-mini" title="Expand HUD">HUD</button>
+          <button id="orb-call-btn" class="orb-mini" title="Toggle Live Call">CALL</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Expanded Tony Stark MK-VII Holographic HUD -->
+  <div id="hud-shell" class="hud-shell">
+    <span class="corner tl"></span>
+    <span class="corner tr"></span>
+    <span class="corner bl"></span>
+    <span class="corner br"></span>
+
+    <header class="hud-header pywebview-drag-region">
+      <div class="hud-identity">
+        <div class="arc-reactor arc-sm" id="hud-reactor" title="Tap to trigger voice capture">
+          <svg viewBox="0 0 200 200" class="reactor-svg">
+            <circle cx="100" cy="100" r="88" class="ring ring-outer" />
+            <circle cx="100" cy="100" r="68" class="ring ring-dashed" />
+            <circle cx="100" cy="100" r="42" class="ring ring-inner" />
+            <circle cx="100" cy="100" r="24" class="core-disc-solid" />
+          </svg>
+        </div>
+        <div class="hud-id-text">
+          <div class="hud-title">
+            <span class="dot" id="ws-dot"></span>
+            <span>J.A.R.V.I.S.</span>
+            <span class="hud-mark">MK-VII</span>
+          </div>
+          <div class="hud-telemetry">
+            <span id="state-pill">STANDBY</span>
+            <span class="sep">|</span>
+            <span id="mode-badge">LINKING</span>
+            <span id="sys-telem"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-actions">
+        <button id="offline-toggle" class="hud-btn" title="Toggle Online/Offline">ONLINE</button>
+        <button id="audio-toggle" class="hud-btn" title="Toggle Voice Reply">VOX</button>
+        <button id="token-btn" class="hud-btn" title="Auth Token">KEY</button>
+        <button id="collapse-orb-btn" class="hud-btn widget-only" title="Collapse to Circular Orb">◉</button>
+        <button id="close-widget-btn" class="hud-btn hud-btn-danger widget-only" title="Close Widget">✕</button>
+      </div>
+    </header>
+
+    <div class="vu-strip">
+      <canvas id="vu-canvas" width="420" height="20"></canvas>
+    </div>
+
+    <nav class="hud-tabs" role="tablist">
+      <button class="tab active" data-tab="chat">COMM</button>
+      <button class="tab" data-tab="devices">NODES <span class="pill" id="dev-count">0</span></button>
+      <button class="tab" data-tab="agenda">AGENDA</button>
+      <button class="tab" data-tab="memory">BRAIN</button>
+    </nav>
+
+    <main class="panels">
+      <section class="panel active" id="panel-chat">
+        <div class="chat-feed" id="chat-feed">
+          <div class="msg msg-assistant">
+            <div class="msg-meta">SYSTEM // MK-VII READY</div>
+            <div class="msg-body">All systems nominal. Say "Jarvis" to speak, tap MIC, or engage CALL for hands-free dialogue.</div>
+          </div>
+        </div>
+
+        <form class="composer" id="chat-form">
+          <button type="button" id="call-btn" class="hud-btn hud-btn-call" title="Continuous duplex call">CALL</button>
+          <button type="button" id="mic-btn" class="hud-btn hud-btn-mic" title="Push-to-talk">MIC</button>
+          <input id="chat-input" type="text" placeholder="Enter directive..." autocomplete="off" />
+          <button type="submit" class="hud-btn hud-btn-accent">SEND</button>
+        </form>
+      </section>
+
+      <section class="panel" id="panel-devices">
+        <div class="section-head">
+          <h2>TELEMETRY NODES</h2>
+          <button class="hud-btn" id="refresh-devices">SYNC</button>
+        </div>
+        <div class="grid" id="devices-grid"></div>
+      </section>
+
+      <section class="panel" id="panel-agenda">
+        <div class="split">
+          <div class="card">
+            <h3>SCHEDULED EVENTS</h3>
+            <form class="inline-form" id="event-form">
+              <input id="ev-title" placeholder="Event" required />
+              <input id="ev-date" type="date" required />
+              <input id="ev-time" type="time" />
+              <button type="submit" class="hud-btn hud-btn-accent">ADD</button>
+            </form>
+            <ul class="list" id="events-list"></ul>
+          </div>
+          <div class="card">
+            <h3>ACTIVE REMINDERS</h3>
+            <form class="inline-form" id="rem-form">
+              <input id="rem-title" placeholder="Reminder" required />
+              <input id="rem-due" placeholder="in 15m / tomorrow 9am" required />
+              <button type="submit" class="hud-btn hud-btn-accent">ADD</button>
+            </form>
+            <ul class="list" id="reminders-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="panel-memory">
+        <div class="section-head">
+          <h2>COGNITIVE MATRIX</h2>
+          <div class="dev-actions">
+            <form class="inline-form" id="mem-search-form">
+              <input id="mem-query" placeholder="Recall..." />
+              <button type="submit" class="hud-btn">SCAN</button>
+            </form>
+            <button type="button" class="hud-btn hud-btn-accent" id="consolidate-btn">SLEEP SYNC</button>
+          </div>
+        </div>
+        <div class="split">
+          <div class="card">
+            <h3>SEMANTIC BELIEFS</h3>
+            <ul class="list" id="beliefs-list"></ul>
+            <h3>EPISODIC VECTORS</h3>
+            <ul class="list" id="episodes-list"></ul>
+          </div>
+          <div class="card">
+            <h3>ASSOCIATIVE GRAPH</h3>
+            <ul class="list" id="graph-list"></ul>
+            <h3>NOTES &amp; SKILLS</h3>
+            <ul class="list" id="notes-list"></ul>
+            <ul class="list" id="skills-list"></ul>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="token-dialog" class="dialog">
+    <form method="dialog" id="token-form">
+      <h3>AUTHORIZATION KEY</h3>
+      <p class="muted">Enter JARVIS_AUTH_TOKEN from .env to establish encrypted link.</p>
+      <input id="token-input" type="password" placeholder="Bearer token" />
+      <div class="dialog-actions">
+        <button type="submit" class="hud-btn hud-btn-accent">LINK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

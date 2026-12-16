@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "cua-driver": {
+      "disabled": true,
+      "command": "uvx",
+      "args": ["cua-driver"],
+      "offline_safe": true
+    }
+  }
+}
